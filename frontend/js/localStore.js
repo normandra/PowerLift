@@ -196,6 +196,13 @@ function evaluateLog(block, log, targetCfg) {
   };
 }
 
+// Recompute e1RM from saved sets so older logs pick up RPE-adjusted estimates without re-logging.
+function withEffectiveE1rm(l) {
+  if (!l || !Array.isArray(l.sets) || !l.sets.length) return l;
+  const est = computeSetsSummary(l.sets).best1rm;
+  return est === null || est === l.estimated_1rm ? l : { ...l, estimated_1rm: est };
+}
+
 function metricValueForLog(log, targetMetric) {
   if (targetMetric === "one_rm") {
     return log.one_rm ?? log.estimated_1rm ?? null;
@@ -866,9 +873,9 @@ export const localStore = {
       }
     }
 
-    const logs = store.workout_logs.filter(
-      (l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id)
-    );
+    const logs = store.workout_logs
+      .filter((l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id))
+      .map(withEffectiveE1rm);
     const logsWeek = logs.filter((l) => l.log_date >= weekStart && l.log_date <= weekEnd);
     const bwLogsWeek = store.bodyweight_logs.filter(
       (b) => b.block_id === block.id && b.log_date >= weekStart && b.log_date <= weekEnd
@@ -1040,6 +1047,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
 
   const logs = store.workout_logs
     .filter((l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id))
+    .map(withEffectiveE1rm)
     .sort((a, b) => (a.log_date !== b.log_date ? a.log_date.localeCompare(b.log_date) : String(a.created_at).localeCompare(String(b.created_at))));
   const bwLogs = store.bodyweight_logs
     .filter((b) => b.block_id === block.id)
@@ -1062,6 +1070,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
             (l.estimated_1rm !== null && l.estimated_1rm !== undefined)
         ) || null;
     const latest1rm = latest1rmLog ? latest1rmLog.one_rm ?? latest1rmLog.estimated_1rm : null;
+    const latest1rmIsEstimated = !!latest1rmLog && (latest1rmLog.one_rm === null || latest1rmLog.one_rm === undefined);
     const todayLog = [...exLogs].reverse().find((l) => l.log_date === todayStr) || null;
     const weekLogs = exLogs.filter(
       (l) => Math.floor((clampedDayIndex(block.start_date, l.log_date, dur) - 1) / 7) + 1 === currentWeek
@@ -1117,6 +1126,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
       latest_log: latestLog,
       latest_metric_log: latestMetricLog,
       latest_1rm: latest1rm,
+      latest_1rm_is_estimated: latest1rmIsEstimated,
       latest_eval: latestEval,
       best_value: bestVal,
       logged_this_week: weekLogs.length > 0,
@@ -1218,6 +1228,7 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
   }
   const logs = store.workout_logs
     .filter((l) => l.block_id === block.id)
+    .map(withEffectiveE1rm)
     .sort((a, b) => a.log_date.localeCompare(b.log_date));
   const bwLogs = store.bodyweight_logs
     .filter((b) => b.block_id === block.id)

@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from backend.plans import (
     clamped_day_index,
+    compute_sets_summary,
     compute_bodyweight_day_target,
     compute_exercise_day_target,
     compute_normalized_progress,
@@ -71,6 +72,11 @@ def _load_block_context(conn: sqlite3.Connection, block: sqlite3.Row, user_id: i
             d["sets"] = json.loads(d.get("sets_json") or "[]")
         except json.JSONDecodeError:
             d["sets"] = []
+        if d["sets"]:
+            # Recompute so previously saved logs reflect RPE-adjusted e1RM without re-logging.
+            _, set_est, _ = compute_sets_summary(d["sets"])
+            if set_est is not None:
+                d["estimated_1rm"] = set_est
         logs.append(d)
 
     bw_logs = [
@@ -224,6 +230,9 @@ def get_block_dashboard(
             if latest_1rm_log
             else None
         )
+        latest_1rm_is_estimated = bool(
+            latest_1rm_log is not None and latest_1rm_log.get("one_rm") is None
+        )
         today_log = next((l for l in reversed(ex_logs) if l["log_date"] == today_str), None)
 
         week_logs = [
@@ -286,6 +295,7 @@ def get_block_dashboard(
                 "latest_log": latest_log,
                 "latest_metric_log": latest_metric_log,
                 "latest_1rm": latest_1rm,
+                "latest_1rm_is_estimated": latest_1rm_is_estimated,
                 "latest_eval": latest_eval,
                 "best_value": best_val,
                 "logged_this_week": len(week_logs) > 0,

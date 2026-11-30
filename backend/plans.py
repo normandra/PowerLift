@@ -1,5 +1,6 @@
 """Deterministic powerlifting progression engine & target evaluation."""
 
+import math
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional, Tuple
@@ -58,14 +59,32 @@ def mround(value: float, increment: float) -> float:
     return float(result.normalize()) if result != 0 else 0.0
 
 
-def epley_1rm(weight: float, reps: int) -> float:
-    """Estimate 1RM using Epley formula rounded to 0.5 kg."""
-    if weight <= 0:
+def _rir_from_rpe(rpe: Optional[float]) -> float:
+    """Reps in reserve from RPE (Tuchscherer), capped at 4; 0 when RPE is blank/invalid."""
+    if rpe is None or rpe == "":
         return 0.0
-    if reps <= 1:
-        return mround(weight, 0.5)
-    raw = weight * (1.0 + reps / 30.0)
-    return mround(raw, 0.5)
+    try:
+        p = float(rpe)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(p) or p < 1 or p > 10:
+        return 0.0
+    return min(4.0, max(0.0, 10.0 - p))
+
+
+def epley_1rm(weight: float, reps: int, rpe: Optional[float] = None) -> float:
+    """RPE-adjusted Epley 1RM rounded to 0.5 kg (effective reps = reps + RIR)."""
+    try:
+        w = float(weight)
+        r = float(reps)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(w) or not math.isfinite(r) or w <= 0 or r <= 0:
+        return 0.0
+    eff_reps = r + _rir_from_rpe(rpe)
+    if eff_reps <= 1:
+        return mround(w, 0.5)
+    return mround(w * (1.0 + eff_reps / 30.0), 0.5)
 
 
 def compute_sets_summary(
@@ -84,7 +103,7 @@ def compute_sets_summary(
             continue
         if top_weight is None or w > top_weight:
             top_weight = w
-        est = epley_1rm(w, reps)
+        est = epley_1rm(w, reps, s.get("rpe"))
         if best_1rm is None or est > best_1rm:
             best_1rm = est
         volume += w * reps

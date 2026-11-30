@@ -423,3 +423,69 @@ def test_init_db_adds_is_tracked_to_existing_block_exercises(tmp_path, monkeypat
     assert "is_tracked" in cols
     assert conn.execute("SELECT is_tracked FROM block_exercises").fetchone()[0] == 1
     conn.close()
+
+
+def test_multiset_rpe_log_dashboard_e1rm(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_rpe.db"
+    client = _make_client(tmp_path, monkeypatch, "test_rpe.db")
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={"username": "lifter", "display_name": "Lifter", "password": "secret"},
+        ).status_code
+        == 201
+    )
+    blk = client.post(
+        "/api/blocks",
+        json={"name": "RPE Block", "start_date": "2026-11-01", "duration_weeks": 14},
+    ).json()
+    block_id = blk["block"]["id"]
+    dl = next(e["id"] for e in blk["exercises"] if e["name"] == "Deadlift")
+
+    res = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={
+            "block_exercise_id": dl,
+            "log_date": "2026-11-10",
+            "sets": [
+                {"weight": 50, "reps": 6, "rpe": 4},
+                {"weight": 70, "reps": 5, "rpe": 6},
+                {"weight": 80, "reps": 3, "rpe": 8},
+                {"weight": 90, "reps": 2, "rpe": 9},
+            ],
+        },
+    )
+    assert res.status_code == 201
+    saved = res.json()
+    assert saved["working_weight"] == 90.0
+    assert saved["estimated_1rm"] == 99.0
+
+    dash = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-12").json()
+    card = next(c for c in dash["today_cards"] if c["name"] == "Deadlift")
+    assert card["latest_1rm"] == 99.0
+    assert card["latest_1rm_is_estimated"] is True
+    assert card["latest_metric_log"]["estimated_1rm"] == 99.0
+    assert card["latest_metric_log"]["sets"][3]["rpe"] == 9
+
+    # Legacy rows stored with a pre-RPE estimate are recomputed on read.
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("UPDATE workout_logs SET estimated_1rm = 96.0")
+    conn.commit()
+    conn.close()
+    dash = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-12").json()
+    card = next(c for c in dash["today_cards"] if c["name"] == "Deadlift")
+    assert card["latest_1rm"] == 99.0
+
+    # explicit one_rm wins and is flagged as not estimated
+    client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={"block_exercise_id": dl, "log_date": "2026-11-11", "one_rm": 105.0, "working_weight": 90.0},
+    )
+    dash = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-12").json()
+    card = next(c for c in dash["today_cards"] if c["name"] == "Deadlift")
+    assert card["latest_1rm"] == 105.0
+    assert card["latest_1rm_is_estimated"] is False
+
+    charts = client.get(f"/api/blocks/{block_id}/charts?ref_date=2026-11-12").json()
+    dl_chart = next(e for e in charts["exercises"] if e["name"] == "Deadlift")
+    assert dl_chart["actual_points"][0]["estimated_1rm"] == 99.0

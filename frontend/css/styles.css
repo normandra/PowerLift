@@ -946,11 +946,52 @@ textarea:focus {
   gap: 10px;
 }
 
-.set-row {
+.set-row,
+.set-row-head {
   display: grid;
-  grid-template-columns: 1fr 1fr 0.8fr auto;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.95fr) 38px;
   gap: 8px;
   align-items: center;
+}
+
+.set-row input {
+  padding: 8px 8px;
+  text-align: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.set-row .btn-ghost {
+  width: 38px;
+  min-width: 0;
+  padding: 8px 0;
+  justify-content: center;
+}
+
+.set-row-head {
+  padding: 0 0 2px;
+}
+
+.set-row-head span {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lift-latest {
+  line-height: 1.45;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.lift-latest strong {
+  color: var(--text);
 }
 
 /* Nudge Banner */

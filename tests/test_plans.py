@@ -164,3 +164,57 @@ def test_working_weight_target_does_not_fallback_to_1rm():
     assert ev_1rm["actual_value"] is None
     assert ev_1rm["hit"] is None
     assert ev_1rm["status"] == "unlogged"
+
+
+def test_epley_rpe_adjusted_cases():
+    # blank RPE keeps legacy behaviour
+    assert epley_1rm(100.0, 1) == 100.0
+    assert epley_1rm(60.0, 5) == 70.0
+    assert epley_1rm(60.0, 5, None) == 70.0
+    # RPE 10 -> 0 RIR (identical to blank)
+    assert epley_1rm(100.0, 1, 10) == 100.0
+    assert epley_1rm(60.0, 5, 10) == 70.0
+    assert epley_1rm(65.0, 10, 10) == 86.5
+    # RPE 9.5 -> 0.5 RIR; 90 * (1 + 2.5/30) = 97.5
+    assert epley_1rm(90.0, 2, 9.5) == 97.5
+    # RPE 9 / 8 / 7 / 6 -> 1 / 2 / 3 / 4 RIR
+    assert epley_1rm(90.0, 2, 9) == 99.0
+    assert epley_1rm(65.0, 10, 9) == 89.0
+    assert epley_1rm(120.0, 3, 8) == 140.0
+    assert epley_1rm(100.0, 1, 8) == 110.0
+    assert epley_1rm(100.0, 5, 7) == 126.5  # 100 * (1 + 8/30) = 126.67
+    assert epley_1rm(100.0, 5, 6) == 130.0
+    # warm-up cap: RIR never exceeds 4, so RPE < 6 behaves like RPE 6
+    assert epley_1rm(100.0, 5, 4) == 130.0
+    assert epley_1rm(100.0, 5, 1) == 130.0
+    # invalid / out-of-range RPE is ignored
+    assert epley_1rm(60.0, 5, 0) == 70.0
+    assert epley_1rm(60.0, 5, 11) == 70.0
+    assert epley_1rm(60.0, 5, float("nan")) == 70.0
+    # numeric strings (as typed into the RPE input) work
+    assert epley_1rm(90.0, 2, "10") == 96.0
+    assert epley_1rm(90.0, 2, "") == 96.0
+    # invalid weight/reps
+    assert epley_1rm(0, 5, 8) == 0.0
+    assert epley_1rm(100.0, 0, 8) == 0.0
+    assert epley_1rm(-5, 5) == 0.0
+    assert epley_1rm(float("inf"), 5) == 0.0
+
+
+def test_sets_summary_uses_rpe_and_keeps_tuple_shape():
+    sets = [
+        {"weight": 50, "reps": 6, "rpe": 4},
+        {"weight": 70, "reps": 5, "rpe": 6},
+        {"weight": 80, "reps": 3, "rpe": 8},
+        {"weight": 90, "reps": 2, "rpe": 9},
+    ]
+    top_w, est, vol = compute_sets_summary(sets)
+    assert top_w == 90.0
+    assert est == 99.0  # max(50*1.333=66.5, 70*1.3=91, 80*1.167=93.5, 90*1.1=99)
+    assert vol == 50 * 6 + 70 * 5 + 80 * 3 + 90 * 2
+    assert compute_sets_summary([{"weight": 90, "reps": 2, "rpe": 10}])[1] == 96.0
+    assert compute_sets_summary([{"weight": 90, "reps": 1, "rpe": 10}])[1] == 90.0
+    assert compute_sets_summary([{"weight": 65, "reps": 10, "rpe": 10}])[1] == 86.5
+    # blank RPE sets are unchanged
+    assert compute_sets_summary([{"weight": 90, "reps": 2}])[1] == 96.0
+    assert compute_sets_summary([]) == (None, None, 0.0)

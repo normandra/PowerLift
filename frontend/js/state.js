@@ -245,10 +245,18 @@ export function mroundClient(value, inc) {
   return Math.round(value / step) * step;
 }
 
-export function epleyClient(weight, reps) {
-  if (!weight || weight <= 0) return 0;
-  if (!reps || reps <= 1) return mroundClient(weight, 0.5);
-  return mroundClient(weight * (1 + reps / 30), 0.5);
+export function epleyClient(weight, reps, rpe = null) {
+  const w = Number(weight);
+  const r = Number(reps);
+  if (!Number.isFinite(w) || !Number.isFinite(r) || w <= 0 || r <= 0) return 0;
+  let rir = 0;
+  if (rpe !== null && rpe !== undefined && rpe !== "") {
+    const p = Number(rpe);
+    if (Number.isFinite(p) && p >= 1 && p <= 10) rir = Math.min(4, Math.max(0, 10 - p));
+  }
+  const effReps = r + rir;
+  if (effReps <= 1) return mroundClient(w, 0.5);
+  return mroundClient(w * (1 + effReps / 30), 0.5);
 }
 
 export function showToast(message, optsOrIsError = false) {

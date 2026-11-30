@@ -3,6 +3,7 @@
  */
 
 import { renderLiftSparklineHtml } from "../charts.js";
+import { countValidSets, pickTopSet } from "../plansEngine.js";
 import { openBodyweightModal, openCreateBlockModal, openLogWorkoutModal } from "../modals.js";
 import { openShareModal } from "../share.js";
 import {
@@ -14,6 +15,46 @@ import {
   state,
   statusBadge,
 } from "../state.js";
+
+function renderLatestLine(c) {
+  const has = (v) => v !== null && v !== undefined;
+  const e = (v) => escapeHtml(v);
+  const log = c.latest_metric_log;
+  const oneRmPart = has(c.latest_1rm)
+    ? ` · ${c.latest_1rm_is_estimated ? "e1RM" : "1RM"} ${e(fmtKg(c.latest_1rm))}`
+    : "";
+
+  if (log) {
+    const topSet = pickTopSet(log.sets);
+    const setCount = countValidSets(log.sets);
+    const topSetStr = topSet
+      ? `${fmtKg(topSet.weight)} × ${topSet.reps}${has(topSet.rpe) ? ` @ RPE ${topSet.rpe}` : ""}`
+      : "";
+    const setsPart = setCount > 1 ? ` · ${setCount} sets` : "";
+    const datePart = e(fmtShortDate(log.log_date));
+
+    if (c.target_metric === "one_rm") {
+      const isExplicit = has(log.one_rm);
+      const val = isExplicit ? log.one_rm : log.estimated_1rm;
+      const detail = topSet ? ` <span class="dim">(top set ${e(topSetStr)}${e(setsPart)})</span>` : "";
+      return `<div class="small muted lift-latest">${isExplicit ? "Latest 1RM" : "Latest e1RM"}: <strong>${e(fmtKg(val))}</strong>${detail} · ${datePart}</div>`;
+    }
+    if (topSet) {
+      if (has(log.working_weight) && Math.abs(Number(log.working_weight) - topSet.weight) > 0.01) {
+        return `<div class="small muted lift-latest">Working: <strong>${e(fmtKg(log.working_weight))}</strong> (top set ${e(topSetStr)}${e(setsPart)}) · ${datePart}${oneRmPart}</div>`;
+      }
+      return `<div class="small muted lift-latest">Top set: <strong>${e(topSetStr)}</strong>${e(setsPart)} · ${datePart}${oneRmPart}</div>`;
+    }
+    return `<div class="small muted lift-latest">Latest working: <strong>${e(fmtKg(log.working_weight))}</strong> · ${datePart}${oneRmPart}</div>`;
+  }
+  if (has(c.latest_1rm) && c.latest_log) {
+    return `<div class="small muted lift-latest">${c.latest_1rm_is_estimated ? "Latest e1RM" : "Latest 1RM"}: <strong>${e(fmtKg(c.latest_1rm))}</strong> · ${e(fmtShortDate(c.latest_log.log_date))}</div>`;
+  }
+  if (c.latest_log) {
+    return `<div class="small muted lift-latest">Latest: <strong>Logged</strong> · ${e(fmtShortDate(c.latest_log.log_date))}</div>`;
+  }
+  return `<div class="small dim lift-latest">Tap Log whenever you train ${e(c.name)}</div>`;
+}
 
 function liftCheerSummary(card, incomingCheers) {
   if (!incomingCheers?.length) return null;
@@ -142,15 +183,7 @@ export function renderTodayView(containerEl, actions) {
             : ""
         }
 
-        ${
-          c.latest_metric_log
-            ? `<div class="small muted">Latest: <strong style="color:var(--text)">${escapeHtml(fmtKg(c.target_metric === "one_rm" ? (c.latest_metric_log.one_rm ?? c.latest_metric_log.estimated_1rm) : c.latest_metric_log.working_weight))}</strong> on ${escapeHtml(c.latest_metric_log.log_date)}${c.latest_1rm !== null && c.latest_1rm !== undefined ? ` · 1RM ${escapeHtml(fmtKg(c.latest_1rm))}` : ""}</div>`
-            : c.latest_1rm !== null && c.latest_1rm !== undefined && c.latest_log
-            ? `<div class="small muted">Latest 1RM: <strong style="color:var(--text)">${escapeHtml(fmtKg(c.latest_1rm))}</strong> on ${escapeHtml(c.latest_log.log_date)}</div>`
-            : c.latest_log
-            ? `<div class="small muted">Latest: <strong style="color:var(--text)">Logged</strong> on ${escapeHtml(c.latest_log.log_date)}</div>`
-            : `<div class="small dim">Tap Log whenever you train ${escapeHtml(c.name)}</div>`
-        }
+        ${renderLatestLine(c)}
         ${(() => {
           const cheer = liftCheerSummary(c, incomingCheers);
           if (!cheer) return "";

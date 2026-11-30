@@ -7,7 +7,6 @@ import {
   REACTION_EMOJIS,
   avatarHtml,
   companionArtHtml,
-  epleyClient,
   escapeHtml,
   fmtKg,
   fmtRelativeTime,
@@ -17,6 +16,7 @@ import {
   state,
   todayIso,
 } from "./state.js";
+import { computeSetsSummary, countValidSets, pickTopSet } from "./plansEngine.js";
 
 export function closeModal() {
   const root = document.getElementById("modal-root");
@@ -125,14 +125,17 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         <div>
           <button type="button" id="lw-toggle-sets" class="btn btn-secondary btn-sm">
-            + Expand Sets × Reps (auto Epley 1RM)
+            + Expand Sets × Reps × RPE (auto e1RM)
           </button>
         </div>
 
         <div id="lw-sets-panel" hidden class="card-subtle" style="display:none;flex-direction:column;gap:8px;">
           <div class="row-between">
-            <span class="small muted">Sets × Reps</span>
+            <span class="small muted">Sets × Reps × RPE</span>
             <button type="button" id="lw-add-set" class="btn btn-mint btn-sm">+ Add Set</button>
+          </div>
+          <div class="set-row-head" aria-hidden="true">
+            <span>Weight (kg)</span><span>Reps</span><span>RPE</span><span></span>
           </div>
           <div id="lw-sets-rows" style="display:flex;flex-direction:column;gap:6px;"></div>
           <div id="lw-sets-summary" class="small muted"></div>
@@ -212,24 +215,17 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         let topSetW = null;
         let bestEst = null;
-        let vol = 0;
         if (setsExpanded) {
-          for (const r of setRows) {
-            const w = Number(r.weight);
-            const reps = Number(r.reps);
-            if (w > 0 && reps > 0) {
-              if (topSetW === null || w > topSetW) topSetW = w;
-              const est = epleyClient(w, reps);
-              if (bestEst === null || est > bestEst) bestEst = est;
-              vol += w * reps;
-            }
-          }
+          const sum = computeSetsSummary(setRows);
+          topSetW = sum.topWeight;
+          bestEst = sum.best1rm;
           if (topSetW !== null && !manualWorkingWeight) {
             wwIn.value = String(topSetW);
           }
-          setsSummaryEl.innerHTML = topSetW
-            ? `Top: <strong>${fmtKg(topSetW)}</strong> · Est. 1RM (Epley): <strong style="color:var(--amber)">${fmtKg(bestEst)}</strong> · Vol: <strong>${fmtKg(Math.round(vol))}</strong>`
-            : `Enter weight & reps to auto-calculate Est. 1RM and volume.`;
+          const ts = sum.topSet;
+          setsSummaryEl.innerHTML = ts
+            ? `Top set: <strong>${escapeHtml(fmtKg(ts.weight))} × ${escapeHtml(ts.reps)}${ts.rpe !== null ? ` @ RPE ${escapeHtml(ts.rpe)}` : ""}</strong> · e1RM: <strong style="color:var(--amber)">${escapeHtml(fmtKg(bestEst))}</strong> · Vol: <strong>${escapeHtml(fmtKg(Math.round(sum.totalVolume)))}</strong>`
+            : `Enter weight, reps &amp; RPE to auto-calculate e1RM and volume.`;
         }
 
         const wwVal = wwIn.value !== "" ? Number(wwIn.value) : topSetW;
@@ -287,8 +283,8 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
         setsPanel.hidden = !setsExpanded;
         setsPanel.style.display = setsExpanded ? "flex" : "none";
         toggleSetsBtn.textContent = setsExpanded
-          ? "− Hide Sets × Reps"
-          : "+ Expand Sets × Reps (auto Epley 1RM)";
+          ? "− Hide Sets × Reps × RPE"
+          : "+ Expand Sets × Reps × RPE (auto e1RM)";
         if (setsExpanded && !setRows[0].weight) {
           const card = getCard(exSel.value);
           const defW = wwIn.value || card?.today_target?.target || "";
@@ -337,7 +333,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
               .map((r) => ({
                 weight: Number(r.weight),
                 reps: Number(r.reps),
-                ...(r.rpe !== "" ? { rpe: Number(r.rpe) } : {}),
+                ...(r.rpe !== "" && Number(r.rpe) >= 1 && Number(r.rpe) <= 10 ? { rpe: Number(r.rpe) } : {}),
               }))
           : null;
 
@@ -675,7 +671,13 @@ export function openLogHistoryModal(initialExId = null, onChanged = null) {
                   </div>
                   <div class="dim small num">
                     Day ${l.day_number} · ${escapeHtml(l.log_date)}
-                    ${l.one_rm || l.estimated_1rm ? ` · 1RM ${escapeHtml(fmtKg(l.one_rm || l.estimated_1rm))}` : ""}
+                    ${(() => {
+                      const ts = pickTopSet(l.sets);
+                      return ts
+                        ? ` · ${escapeHtml(fmtKg(ts.weight))} × ${escapeHtml(ts.reps)}${ts.rpe !== null ? ` @ RPE ${escapeHtml(ts.rpe)}` : ""}${countValidSets(l.sets) > 1 ? ` · ${countValidSets(l.sets)} sets` : ""}`
+                        : "";
+                    })()}
+                    ${l.one_rm || l.estimated_1rm ? ` · ${l.one_rm ? "1RM" : "e1RM"} ${escapeHtml(fmtKg(l.one_rm || l.estimated_1rm))}` : ""}
                   </div>
                 </div>
                 <button

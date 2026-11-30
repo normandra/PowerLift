@@ -52,29 +52,88 @@ export function mround(value, increment) {
   return res === 0 ? 0 : res;
 }
 
-export function epley1rm(weight, reps) {
+function parseRpe(rpe) {
+  if (rpe === null || rpe === undefined || rpe === "") return null;
+  const n = Number(rpe);
+  if (!Number.isFinite(n) || n < 1 || n > 10) return null;
+  return n;
+}
+
+/**
+ * RPE-adjusted Epley 1RM (Tuchscherer RIR = 10 - RPE, capped at 4 so light
+ * warm-ups never inflate the estimate). Must stay in parity with
+ * state.js#epleyClient and backend/plans.py#epley_1rm.
+ */
+export function epley1rm(weight, reps, rpe = null) {
   const w = Number(weight);
   const r = Number(reps);
-  if (!w || w <= 0) return 0;
-  if (!r || r <= 1) return mround(w, 0.5);
-  return mround(w * (1 + r / 30), 0.5);
+  if (!Number.isFinite(w) || !Number.isFinite(r) || w <= 0 || r <= 0) return 0;
+  let rir = 0;
+  const p = parseRpe(rpe);
+  if (p !== null) rir = Math.min(4, Math.max(0, 10 - p));
+  const effReps = r + rir;
+  if (effReps <= 1) return mround(w, 0.5);
+  return mround(w * (1 + effReps / 30), 0.5);
+}
+
+function validSets(sets) {
+  return (Array.isArray(sets) ? sets : []).filter((s) => {
+    const w = Number(s && s.weight);
+    const r = Number(s && s.reps);
+    return Number.isFinite(w) && Number.isFinite(r) && w > 0 && r > 0;
+  });
+}
+
+function setRpeValue(s) {
+  const p = parseRpe(s && s.rpe);
+  return p === null ? -1 : p;
+}
+
+export function countValidSets(sets) {
+  return validSets(sets).length;
+}
+
+/** Heaviest valid set; ties -> more reps -> higher RPE. Returns {weight, reps, rpe|null} or null. */
+export function pickTopSet(sets) {
+  let best = null;
+  for (const s of validSets(sets)) {
+    const w = Number(s.weight);
+    const r = Number(s.reps);
+    const p = setRpeValue(s);
+    if (
+      best === null ||
+      w > best.weight ||
+      (w === best.weight && (r > best.reps || (r === best.reps && p > best.p)))
+    ) {
+      best = { weight: w, reps: r, p };
+    }
+  }
+  return best ? { weight: best.weight, reps: best.reps, rpe: best.p >= 0 ? best.p : null } : null;
 }
 
 export function computeSetsSummary(sets) {
-  if (!sets || !sets.length) return { topWeight: null, best1rm: null, totalVolume: 0 };
+  const valid = validSets(sets);
+  if (!valid.length) {
+    return { topWeight: null, best1rm: null, totalVolume: 0, topSet: null, setCount: 0 };
+  }
   let topWeight = null;
   let best1rm = null;
   let totalVolume = 0;
-  for (const s of sets) {
-    const w = Number(s.weight || 0);
-    const reps = Number(s.reps || 0);
-    if (w <= 0 || reps <= 0) continue;
+  for (const s of valid) {
+    const w = Number(s.weight);
+    const reps = Number(s.reps);
     if (topWeight === null || w > topWeight) topWeight = w;
-    const est = epley1rm(w, reps);
+    const est = epley1rm(w, reps, s.rpe);
     if (best1rm === null || est > best1rm) best1rm = est;
     totalVolume += w * reps;
   }
-  return { topWeight, best1rm, totalVolume: Math.round(totalVolume * 100) / 100 };
+  return {
+    topWeight,
+    best1rm,
+    totalVolume: Math.round(totalVolume * 100) / 100,
+    topSet: pickTopSet(valid),
+    setCount: valid.length,
+  };
 }
 
 function parseUtcDate(dateStr) {

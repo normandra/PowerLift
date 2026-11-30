@@ -4,6 +4,7 @@
  */
 
 import { renderBodyweightChart, renderTargetVsActualChart } from "../charts.js";
+import { countValidSets, pickTopSet } from "../plansEngine.js";
 import {
   REACTION_EMOJIS,
   avatarHtml,
@@ -156,13 +157,18 @@ export function renderPartnerView(containerEl, actions) {
         .map((l) => {
           const rxMap = reactionsByLogId?.[String(l.id)] || {};
           const primaryVal = l.working_weight ?? l.one_rm ?? l.estimated_1rm;
+          const topSet = pickTopSet(l.sets);
+          const setCount = countValidSets(l.sets);
+          const liftValHtml = topSet
+            ? `${escapeHtml(fmtKg(topSet.weight))} × ${escapeHtml(topSet.reps)}${topSet.rpe !== null ? ` @ ${escapeHtml(topSet.rpe)}` : ""}${setCount > 1 ? `<span class="dim small"> · ${setCount} sets</span>` : ""}`
+            : escapeHtml(fmtKg(primaryVal));
           return `
             <div class="partner-lift-row">
               <div class="partner-lift-top">
                 <div class="row-inline" style="gap:7px;min-width:0;flex:1;flex-wrap:wrap;">
                   ${companionArtHtml(l.exercise_slug || l.exercise_name, "xs", pComp)}
                   <strong>${escapeHtml(l.exercise_name)}</strong>
-                  <span class="num">${escapeHtml(fmtKg(primaryVal))}</span>
+                  <span class="num">${liftValHtml}</span>
                   ${l.is_pr ? `<span class="badge badge-pr">🏆 PR</span>` : ""}
                   <span class="dim small num">· ${escapeHtml(fmtShortDate(l.log_date))}</span>
                 </div>
