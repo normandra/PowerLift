@@ -349,43 +349,83 @@ function shiftIsoDays(iso, deltaDays) {
   return `${y}-${m}-${day}`;
 }
 
-export function renderLiftSparklineHtml(exChart, todayDateStr, uniqueKey = "lift") {
-  const pts = (exChart?.actual_points || []).filter(
-    (p) => p.metric_value !== null && p.metric_value !== undefined && !Number.isNaN(Number(p.metric_value))
-  );
-  if (!pts.length) return "";
+function numericOrNull(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
 
-  const slugAttr = escapeHtml(exChart.slug || "");
+export function selectSparklineSeries(exChart, todayDateStr) {
+  const raw = exChart?.actual_points || [];
+  const e1rmPts = [];
+  const workingPts = [];
+
+  for (const p of raw) {
+    const explicit1rm = numericOrNull(p?.one_rm);
+    const est1rm = numericOrNull(p?.estimated_1rm);
+    const e1rmVal = explicit1rm ?? est1rm;
+    if (e1rmVal !== null) {
+      e1rmPts.push({ date: p.date, value: e1rmVal, isExplicit1rm: explicit1rm !== null });
+    }
+    const metricVal = numericOrNull(p?.metric_value);
+    if (metricVal !== null) {
+      workingPts.push({ date: p.date, value: metricVal, isExplicit1rm: false });
+    }
+  }
+
+  const usingE1rm = e1rmPts.length > 0;
+  const pts = usingE1rm ? e1rmPts : workingPts;
+  if (!pts.length) return null;
+
   const cutoffStr = shiftIsoDays(todayDateStr, -14);
   const recent14 = pts.filter((p) => String(p.date || "") >= cutoffStr);
+  const selected = recent14.length >= 2 ? recent14 : pts.slice(-6);
+  const windowLabel = (selected.length === 1 ? recent14.length >= 1 : recent14.length >= 2) ? "Last 2 wks" : "Recent";
+  const metricLabel = usingE1rm ? (selected.every((p) => p.isExplicit1rm) ? "1RM" : "e1RM") : "Working";
 
-  if (pts.length === 1) {
-    const only = pts[0];
+  return {
+    series: selected.map(({ date, value }) => ({ date, value })),
+    windowLabel,
+    usingE1rm,
+    metricLabel,
+  };
+}
+
+export function renderLiftSparklineHtml(exChart, todayDateStr, uniqueKey = "lift") {
+  const picked = selectSparklineSeries(exChart, todayDateStr);
+  if (!picked) return "";
+
+  const { series, windowLabel, metricLabel } = picked;
+  const slugAttr = escapeHtml(exChart.slug || "");
+  const liftName = escapeHtml(exChart.name || "Lift");
+  const headLeftHtml = `<span class="dim"><span class="spark-metric">${escapeHtml(metricLabel)}</span> · ${windowLabel}</span>`;
+  const btnTitle = `View full chart (${metricLabel} · ${series.length} ${series.length === 1 ? "session" : "sessions"})`;
+
+  if (series.length === 1) {
+    const only = series[0];
     return `
-      <button type="button" class="sparkline-box" data-open-chart="${slugAttr}" title="View full chart">
+      <button type="button" class="sparkline-box" data-open-chart="${slugAttr}" title="${escapeHtml(btnTitle)}">
         <div class="sparkline-head">
-          <span class="dim">${recent14.length ? "Last 2 wks" : "Recent"} · 1 session</span>
-          <span class="spark-gain spark-gain-flat">${escapeHtml(fmtKg(only.metric_value))}</span>
+          ${headLeftHtml}
+          <span class="spark-gain spark-gain-flat">${escapeHtml(fmtKg(only.value))}</span>
         </div>
-        <svg class="sparkline-svg" viewBox="0 0 240 42" role="img" aria-label="Single session trend">
+        <svg class="sparkline-svg" viewBox="0 0 240 42" role="img" aria-label="${liftName} ${escapeHtml(metricLabel)} trend (${series.length} session)">
           <line x1="6" y1="21" x2="232" y2="21" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" stroke-dasharray="4 4"/>
           <circle cx="119" cy="21" r="7" fill="#2DD4BF" opacity="0.22"/>
           <circle cx="119" cy="21" r="4" fill="#2DD4BF" stroke="${escapeHtml(themeColors().bg)}" stroke-width="1.5"/>
         </svg>
         <div class="sparkline-foot">
-          <span>${escapeHtml(formatShortDate(only.date))} · ${escapeHtml(fmtKg(only.metric_value))}</span>
+          <span>${escapeHtml(formatShortDate(only.date))} · ${escapeHtml(fmtKg(only.value))}</span>
           <span>Log 1 more session to track gains</span>
         </div>
       </button>
     `;
   }
 
-  const series = recent14.length >= 2 ? recent14 : pts.slice(-6);
-  const windowLabel = recent14.length >= 2 ? "Last 2 wks" : "Recent";
   const first = series[0];
   const last = series[series.length - 1];
-  const firstVal = Number(first.metric_value);
-  const lastVal = Number(last.metric_value);
+  const firstVal = Number(first.value);
+  const lastVal = Number(last.value);
   const gain = Math.round((lastVal - firstVal) * 100) / 100;
   const pct = firstVal > 0 ? Math.round((gain / firstVal) * 1000) / 10 : null;
 
@@ -408,7 +448,7 @@ export function renderLiftSparklineHtml(exChart, todayDateStr, uniqueKey = "lift
   const pw = W - pad.l - pad.r;
   const ph = H - pad.t - pad.b;
 
-  const vals = series.map((p) => Number(p.metric_value));
+  const vals = series.map((p) => Number(p.value));
   const rawMin = Math.min(...vals);
   const rawMax = Math.max(...vals);
   const rawSpan = rawMax - rawMin;
@@ -430,7 +470,7 @@ export function renderLiftSparklineHtml(exChart, todayDateStr, uniqueKey = "lift
     }
     return {
       x: pad.l + xFrac * pw,
-      y: yOf(Number(p.metric_value)),
+      y: yOf(Number(p.value)),
     };
   });
 
@@ -450,12 +490,12 @@ export function renderLiftSparklineHtml(exChart, todayDateStr, uniqueKey = "lift
     .join("");
 
   return `
-    <button type="button" class="sparkline-box" data-open-chart="${slugAttr}" title="View full chart">
+    <button type="button" class="sparkline-box" data-open-chart="${slugAttr}" title="${escapeHtml(btnTitle)}">
       <div class="sparkline-head">
-        <span class="dim">${windowLabel} · ${series.length} sessions</span>
+        ${headLeftHtml}
         <span class="spark-gain ${badgeClass}">${escapeHtml(badgeText)}</span>
       </div>
-      <svg class="sparkline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(exChart.name || "Lift")} recent progression">
+      <svg class="sparkline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${liftName} ${escapeHtml(metricLabel)} progression (${series.length} sessions)">
         <defs>
           <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.28"/>

@@ -1832,6 +1832,10 @@ body::before {
   letter-spacing: 0.06em;
 }
 
+.spark-metric {
+  text-transform: none;
+}
+
 .spark-gain {
   font-size: 10.5px;
   font-weight: 700;
