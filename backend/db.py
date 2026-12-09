@@ -173,7 +173,7 @@ def init_db() -> None:
                 member_plan_id INTEGER NOT NULL REFERENCES member_plans(id) ON DELETE CASCADE,
                 block_exercise_id INTEGER NOT NULL REFERENCES block_exercises(id) ON DELETE CASCADE,
                 plan_type TEXT NOT NULL DEFAULT 'linear',
-                target_metric TEXT NOT NULL DEFAULT 'working_weight',
+                target_metric TEXT NOT NULL DEFAULT 'one_rm',
                 start_weight REAL NOT NULL,
                 goal_weight REAL NOT NULL,
                 increment REAL NOT NULL DEFAULT 2.5,

@@ -11,14 +11,14 @@ PLAN_PRESETS: List[Dict[str, Any]] = [
         "id": "linear",
         "title": "Linear Target Curve",
         "short_summary": "Start-to-goal daily strength curve with plate rounding (matches your Google Sheets).",
-        "default_metric": "working_weight",
+        "default_metric": "one_rm",
         "fields": ["start_weight", "goal_weight", "increment", "target_metric"],
     },
     {
         "id": "531",
         "title": "5/3/1 Waves",
         "short_summary": "Jim Wendler 4-week waves (5s / 3s / 5-3-1 / Deload) with auto Training Max bumps.",
-        "default_metric": "working_weight",
+        "default_metric": "one_rm",
         "fields": ["start_weight", "goal_weight", "increment", "training_max", "cycle_increment"],
     },
     {
@@ -32,14 +32,14 @@ PLAN_PRESETS: List[Dict[str, Any]] = [
         "id": "gzclp",
         "title": "GZCLP / Double Progression",
         "short_summary": "Weekly step-loading progression with configurable rep scheme (e.g. 5x3+ or 3x5+).",
-        "default_metric": "working_weight",
+        "default_metric": "one_rm",
         "fields": ["start_weight", "goal_weight", "increment", "weekly_increment", "rep_scheme"],
     },
     {
         "id": "custom",
         "title": "Custom Weekly Milestones",
         "short_summary": "Define explicit week-by-week target weights (falls back to linear if left blank).",
-        "default_metric": "working_weight",
+        "default_metric": "one_rm",
         "fields": ["start_weight", "goal_weight", "increment", "weekly_targets"],
     },
 ]
@@ -85,6 +85,25 @@ def epley_1rm(weight: float, reps: int, rpe: Optional[float] = None) -> float:
     if eff_reps <= 1:
         return mround(w, 0.5)
     return mround(w * (1.0 + eff_reps / 30.0), 0.5)
+
+
+def suggested_working_weight(
+    target_1rm: float,
+    reps: int,
+    increment: float = 2.5,
+) -> Optional[float]:
+    """Inverse Epley: estimate working weight for target 1RM at `reps`, rounded to `increment`."""
+    try:
+        t = float(target_1rm)
+        r = float(reps)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(t) or not math.isfinite(r) or t <= 0 or r <= 0:
+        return None
+    inc = float(increment) if increment and float(increment) > 0 else 2.5
+    if r <= 1:
+        return mround(t, inc)
+    return mround(t / (1.0 + r / 30.0), inc)
 
 
 def compute_sets_summary(
@@ -188,6 +207,8 @@ def compute_exercise_day_target(
         return {
             "target": top_target,
             "secondary_target": mround(tm, inc),
+            "suggested_5rep": suggested_working_weight(top_target, 5, inc),
+            "suggested_3rep": suggested_working_weight(top_target, 3, inc),
             "prescription": " · ".join(set_strs),
             "phase": f"Cycle {cycle + 1} · {label}",
         }
@@ -211,6 +232,8 @@ def compute_exercise_day_target(
         return {
             "target": daily_min,
             "secondary_target": daily_max,
+            "suggested_5rep": suggested_working_weight(daily_min, 5, inc),
+            "suggested_3rep": suggested_working_weight(daily_min, 3, inc),
             "prescription": f"Min {_format_num(daily_min)} kg · Max {_format_num(daily_max)} kg",
             "phase": f"Daily Max · Week {week_num}",
         }
@@ -223,6 +246,8 @@ def compute_exercise_day_target(
         return {
             "target": target,
             "secondary_target": None,
+            "suggested_5rep": suggested_working_weight(target, 5, inc),
+            "suggested_3rep": suggested_working_weight(target, 3, inc),
             "prescription": f"{rep_scheme} @ {_format_num(target)} kg",
             "phase": f"Week {week_idx + 1}",
         }
@@ -238,6 +263,8 @@ def compute_exercise_day_target(
         return {
             "target": target,
             "secondary_target": None,
+            "suggested_5rep": suggested_working_weight(target, 5, inc),
+            "suggested_3rep": suggested_working_weight(target, 3, inc),
             "prescription": f"Target {_format_num(target)} kg",
             "phase": f"Week {week_idx + 1}",
         }
@@ -249,6 +276,8 @@ def compute_exercise_day_target(
     return {
         "target": target,
         "secondary_target": None,
+        "suggested_5rep": suggested_working_weight(target, 5, inc),
+        "suggested_3rep": suggested_working_weight(target, 3, inc),
         "prescription": f"Target {_format_num(target)} kg",
         "phase": f"Linear · Week {week_num}",
     }
@@ -273,7 +302,7 @@ def evaluate_lift_against_target(
     actual_1rm: Optional[float],
     est_1rm: Optional[float],
     target_info: Dict[str, Any],
-    target_metric: str = "working_weight",
+    target_metric: str = "one_rm",
 ) -> Dict[str, Any]:
     """Compare a logged lift against the day's target."""
     target = float(target_info["target"])

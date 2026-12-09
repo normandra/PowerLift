@@ -3,7 +3,7 @@
  */
 
 import { renderLiftSparklineHtml } from "../charts.js";
-import { countValidSets, pickTopSet } from "../plansEngine.js";
+import { countValidSets, pickTopSet, suggestedWorkingWeight } from "../plansEngine.js";
 import { openBodyweightModal, openCreateBlockModal, openLogWorkoutModal } from "../modals.js";
 import { openShareModal } from "../share.js";
 import {
@@ -51,6 +51,9 @@ function renderLatestLine(c) {
     return `<div class="small muted lift-latest">${c.latest_1rm_is_estimated ? "Latest e1RM" : "Latest 1RM"}: <strong>${e(fmtKg(c.latest_1rm))}</strong> · ${e(fmtShortDate(c.latest_log.log_date))}</div>`;
   }
   if (c.latest_log) {
+    if (c.latest_log.working_weight != null) {
+      return `<div class="small muted lift-latest">Latest working: <strong>${e(fmtKg(c.latest_log.working_weight))}</strong> · ${e(fmtShortDate(c.latest_log.log_date))} <span class="dim">(log sets/1RM for target)</span></div>`;
+    }
     return `<div class="small muted lift-latest">Latest: <strong>Logged</strong> · ${e(fmtShortDate(c.latest_log.log_date))}</div>`;
   }
   return `<div class="small dim lift-latest">Tap Log whenever you train ${e(c.name)}</div>`;
@@ -154,18 +157,47 @@ export function renderTodayView(containerEl, actions) {
 
         <div class="row-between" style="align-items:flex-end;">
           <div>
-            <div class="dim small">Today's Target (${c.target_metric === "one_rm" ? "1RM" : "Working"})</div>
+            <div class="dim small">Today's Target (1RM)</div>
             <div class="lift-target-val num" style="color:var(--mint);">
               ${c.today_target ? escapeHtml(fmtKg(c.today_target.target)) : "—"}
             </div>
             ${
-              c.today_target
+              c.today_target &&
+              (c.plan_type === "531" || c.plan_type === "1rm_everyday" || c.plan_type === "gzclp")
                 ? `<div class="small muted">${escapeHtml(c.today_target.prescription)}</div>`
                 : ""
             }
           </div>
           <button class="btn btn-primary btn-sm" data-log-ex="${c.block_exercise_id}">Log</button>
         </div>
+
+        ${(() => {
+          const tVal = c.today_target?.target;
+          if (tVal == null) return "";
+          const s5 = c.today_target.suggested_5rep ?? suggestedWorkingWeight(tVal, 5, c.increment);
+          const s3 = c.today_target.suggested_3rep ?? suggestedWorkingWeight(tVal, 3, c.increment);
+          if (s5 == null && s3 == null) return "";
+          return `
+            <div class="rep-suggest-row">
+              ${
+                s5 != null
+                  ? `<button type="button" class="rep-suggest-chip" data-log-ex="${escapeHtml(c.block_exercise_id)}" data-log-reps="5" data-log-weight="${escapeHtml(s5)}" title="Log 5-rep working set for ${escapeHtml(c.name)}">
+                      <span class="rep-suggest-label">5 reps</span>
+                      <strong class="num">${escapeHtml(fmtKg(s5))}</strong>
+                    </button>`
+                  : ""
+              }
+              ${
+                s3 != null
+                  ? `<button type="button" class="rep-suggest-chip" data-log-ex="${escapeHtml(c.block_exercise_id)}" data-log-reps="3" data-log-weight="${escapeHtml(s3)}" title="Log 3-rep working set for ${escapeHtml(c.name)}">
+                      <span class="rep-suggest-label">3 reps</span>
+                      <strong class="num">${escapeHtml(fmtKg(s3))}</strong>
+                    </button>`
+                  : ""
+              }
+            </div>
+          `;
+        })()}
 
         ${renderLiftSparklineHtml(exChart, time.today_date, c.slug || idx)}
 
@@ -305,7 +337,13 @@ export function renderTodayView(containerEl, actions) {
   for (const btn of containerEl.querySelectorAll("[data-log-ex]")) {
     btn.addEventListener("click", () => {
       const exId = btn.getAttribute("data-log-ex");
-      openLogWorkoutModal(exId, actions.refreshActiveBlock);
+      const repsAttr = btn.getAttribute("data-log-reps");
+      const weightAttr = btn.getAttribute("data-log-weight");
+      const preset =
+        repsAttr && weightAttr
+          ? { reps: Number(repsAttr), weight: Number(weightAttr) }
+          : null;
+      openLogWorkoutModal(exId, actions.refreshActiveBlock, preset);
     });
   }
 

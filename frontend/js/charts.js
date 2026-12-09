@@ -68,6 +68,7 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
   const targetSeries = exerciseChart?.target_series || [];
   const actuals = exerciseChart?.actual_points || [];
   const duration = Math.max(2, totalDays || 98);
+  const drawOneRmOverlay = Boolean(show1Rm) && exerciseChart?.target_metric !== "one_rm";
 
   if (!targetSeries.length && !actuals.length) {
     containerEl.innerHTML = `<div class="card-subtle muted small">No target curve or logs for this exercise yet.</div>`;
@@ -83,7 +84,7 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
   }
   for (const a of actuals) {
     if (a.metric_value !== null && a.metric_value !== undefined) allVals.push(a.metric_value);
-    if (show1Rm) {
+    if (drawOneRmOverlay) {
       const orm = a.one_rm ?? a.estimated_1rm;
       if (orm !== null && orm !== undefined) allVals.push(orm);
     }
@@ -164,7 +165,7 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
   }
 
   let oneRmLineHtml = "";
-  if (show1Rm) {
+  if (drawOneRmOverlay) {
     const ormPts = actuals.filter((a) => (a.one_rm ?? a.estimated_1rm) != null);
     if (ormPts.length > 1) {
       const dAttr = ormPts
@@ -196,11 +197,11 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
         dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10" fill="${escapeHtml(col)}" opacity="0.2" pointer-events="none"/>`;
       }
       dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5.5" fill="${escapeHtml(col)}" stroke="${escapeHtml(tc.bg)}" stroke-width="2" data-pt-idx="${idx}" style="cursor:pointer"/>`;
-      if (show1Rm && orm != null) {
+      if (drawOneRmOverlay && orm != null) {
         const oy = yOf(orm);
         dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${oy.toFixed(1)}" r="3.5" fill="#FBBF24" opacity="0.9"/>`;
       }
-    } else if (show1Rm && orm != null) {
+    } else if (drawOneRmOverlay && orm != null) {
       const idx = tooltipPts.length;
       tooltipPts.push({
         html: `

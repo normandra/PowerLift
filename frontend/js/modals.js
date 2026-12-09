@@ -16,7 +16,7 @@ import {
   state,
   todayIso,
 } from "./state.js";
-import { computeSetsSummary, countValidSets, pickTopSet } from "./plansEngine.js";
+import { computeSetsSummary, countValidSets, pickTopSet, suggestedWorkingWeight } from "./plansEngine.js";
 
 export function closeModal() {
   const root = document.getElementById("modal-root");
@@ -57,7 +57,7 @@ function computeClientDayTarget(card, dateStr) {
   return card.today_target.target;
 }
 
-export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null) {
+export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null, preset = null) {
   const dash = state.cache.dashboard;
   const block = state.activeBlockDetail?.block || dash?.block;
   const cards = dash?.today_cards || [];
@@ -78,8 +78,11 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
   }
 
   const initialExId = preselectedExerciseId || exercises[0].id;
-  let setsExpanded = false;
-  let setRows = [{ weight: "", reps: 5, rpe: "" }];
+  const hasPreset = Boolean(preset && Number(preset.weight) > 0 && Number(preset.reps) > 0);
+  let setsExpanded = true;
+  let setRows = hasPreset
+    ? [{ weight: String(preset.weight), reps: Number(preset.reps), rpe: "" }]
+    : [{ weight: "", reps: 5, rpe: "" }];
 
   const getCard = (exId) => cards.find((c) => String(c.block_exercise_id) === String(exId));
 
@@ -125,11 +128,11 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         <div>
           <button type="button" id="lw-toggle-sets" class="btn btn-secondary btn-sm">
-            + Expand Sets × Reps × RPE (auto e1RM)
+            − Hide Sets × Reps × RPE
           </button>
         </div>
 
-        <div id="lw-sets-panel" hidden class="card-subtle" style="display:none;flex-direction:column;gap:8px;">
+        <div id="lw-sets-panel" class="card-subtle" style="display:flex;flex-direction:column;gap:8px;">
           <div class="row-between">
             <span class="small muted">Sets × Reps × RPE</span>
             <button type="button" id="lw-add-set" class="btn btn-mint btn-sm">+ Add Set</button>
@@ -179,27 +182,51 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         const selectedExObj = exercises.find((e) => String(e.id) === String(exId));
         const art = companionArtHtml(card?.slug || card?.name || selectedExObj?.name || "", "md");
+        const s5 = tVal != null ? suggestedWorkingWeight(tVal, 5, inc) : null;
+        const s3 = tVal != null ? suggestedWorkingWeight(tVal, 3, inc) : null;
+        wwIn.placeholder = s5 != null ? `e.g. ${s5}` : "e.g. 60";
+
         if (card && card.has_target && card.today_target) {
           banner.innerHTML = `
             <div class="row-between" style="gap:10px;">
               <div class="row-inline" style="gap:10px;min-width:0;">
                 ${art}
                 <div style="min-width:0;">
-                  <div><strong>${escapeHtml(card.name)}</strong> target: <strong style="color:var(--mint)">${escapeHtml(fmtKg(tVal))}</strong></div>
-                  <div class="muted">${escapeHtml(card.today_target.prescription)}</div>
+                  <div><strong>${escapeHtml(card.name)}</strong> 1RM target: <strong style="color:var(--mint)">${escapeHtml(fmtKg(tVal))}</strong></div>
+                  <div class="muted">${
+                    s5 != null && s3 != null
+                      ? `Suggested working: <strong>5× ${escapeHtml(fmtKg(s5))}</strong> · <strong>3× ${escapeHtml(fmtKg(s3))}</strong>`
+                      : escapeHtml(card.today_target.prescription)
+                  }</div>
                 </div>
               </div>
             </div>
           `;
           quickBtns.innerHTML = `
-            <button type="button" class="btn btn-secondary btn-sm" data-set-w="${Math.max(0, tVal - inc)}">-${inc}</button>
-            <button type="button" class="btn btn-mint btn-sm" data-set-w="${tVal}">Target ${fmtKg(tVal, "")}</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-set-w="${tVal + inc}">+${inc}</button>
+            ${s5 != null ? `<button type="button" class="btn btn-mint btn-sm" data-preset-reps="5" data-preset-w="${s5}">5× @ ${fmtKg(s5, "")}</button>` : ""}
+            ${s3 != null ? `<button type="button" class="btn btn-secondary btn-sm" data-preset-reps="3" data-preset-w="${s3}">3× @ ${fmtKg(s3, "")}</button>` : ""}
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-1rm="${tVal}">1RM ${fmtKg(tVal, "")}</button>
           `;
-          for (const b of quickBtns.querySelectorAll("[data-set-w]")) {
+          for (const b of quickBtns.querySelectorAll("[data-preset-w]")) {
             b.addEventListener("click", () => {
+              const w = Number(b.getAttribute("data-preset-w"));
+              const r = Number(b.getAttribute("data-preset-reps"));
+              setsExpanded = true;
+              setsPanel.hidden = false;
+              setsPanel.style.display = "flex";
+              toggleSetsBtn.textContent = "− Hide Sets × Reps × RPE";
+              setRows[0] = { weight: String(w), reps: r, rpe: setRows[0]?.rpe || "" };
+              oneRmIn.value = "";
               manualWorkingWeight = true;
-              wwIn.value = b.getAttribute("data-set-w");
+              wwIn.value = String(w);
+              renderSets();
+              refreshPreview();
+            });
+          }
+          const btn1rm = quickBtns.querySelector("[data-preset-1rm]");
+          if (btn1rm) {
+            btn1rm.addEventListener("click", () => {
+              oneRmIn.value = btn1rm.getAttribute("data-preset-1rm");
               refreshPreview();
             });
           }
@@ -230,7 +257,8 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         const wwVal = wwIn.value !== "" ? Number(wwIn.value) : topSetW;
         const ormVal = oneRmIn.value !== "" ? Number(oneRmIn.value) : bestEst;
-        const metricVal = card?.target_metric === "one_rm" ? (ormVal ?? wwVal) : (wwVal ?? ormVal);
+        const isOneRmMetric = (card?.target_metric || "one_rm") === "one_rm";
+        const metricVal = isOneRmMetric ? ormVal : (wwVal ?? ormVal);
 
         if (tVal != null && metricVal != null && !Number.isNaN(metricVal)) {
           const delta = Math.round((metricVal - tVal) * 100) / 100;
@@ -241,6 +269,8 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
           } else {
             evalEl.innerHTML = `<span class="badge badge-missed">⚡ ${fmtKg(delta)} vs target</span>`;
           }
+        } else if (isOneRmMetric && tVal != null && wwVal != null && !Number.isNaN(wwVal)) {
+          evalEl.innerHTML = `<span class="dim">Add sets × reps (or 1RM) to score vs ${escapeHtml(fmtKg(tVal))} 1RM target</span>`;
         } else {
           evalEl.innerHTML = "";
         }
@@ -285,10 +315,8 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
         toggleSetsBtn.textContent = setsExpanded
           ? "− Hide Sets × Reps × RPE"
           : "+ Expand Sets × Reps × RPE (auto e1RM)";
-        if (setsExpanded && !setRows[0].weight) {
-          const card = getCard(exSel.value);
-          const defW = wwIn.value || card?.today_target?.target || "";
-          setRows[0].weight = defW;
+        if (setsExpanded && !setRows[0].weight && wwIn.value) {
+          setRows[0].weight = wwIn.value;
         }
         renderSets();
         refreshPreview();
@@ -302,10 +330,6 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
       });
 
       exSel.addEventListener("change", () => {
-        const card = getCard(exSel.value);
-        if (card?.today_target?.target && !manualWorkingWeight) {
-          wwIn.value = String(card.today_target.target);
-        }
         refreshPreview();
       });
       dateIn.addEventListener("change", refreshPreview);
@@ -315,10 +339,12 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
       });
       oneRmIn.addEventListener("input", refreshPreview);
 
-      const initCard = getCard(initialExId);
-      if (initCard?.today_target?.target) {
-        wwIn.value = String(initCard.today_target.target);
+      if (hasPreset) {
+        wwIn.value = String(preset.weight);
+      } else {
+        wwIn.value = "";
       }
+      renderSets();
       refreshPreview();
 
       root.querySelector("#lw-manage-logs")?.addEventListener("click", () => {

@@ -95,14 +95,14 @@ export function renderWeeklyView(containerEl, actions) {
     <div class="card">
       <div class="section-head">
         <h3 class="section-title">Weekly Lift Breakdown</h3>
-        <span class="small muted">Best set vs week-end target</span>
+        <span class="small muted">Best 1RM / e1RM vs week-end 1RM target</span>
       </div>
       <div class="table-scroll">
         <table class="matrix-table">
           <thead>
             <tr>
               <th>Exercise</th>
-              <th>Week Target</th>
+              <th>1RM Target</th>
               <th>Best Working</th>
               <th>Best 1RM</th>
               <th>Status</th>

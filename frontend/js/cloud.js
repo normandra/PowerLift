@@ -271,6 +271,7 @@ function normalizeSnapshotUuids(snap, uid) {
     id: mapId(t.id),
     member_plan_id: mapId(t.member_plan_id),
     block_exercise_id: mapId(t.block_exercise_id),
+    target_metric: "one_rm",
     user_id: uid,
   }));
 
@@ -363,7 +364,7 @@ function toCloudTargetRow(t, uid) {
     member_plan_id: t.member_plan_id,
     block_exercise_id: t.block_exercise_id,
     plan_type: String(t.plan_type || "linear"),
-    target_metric: t.target_metric === "one_rm" ? "one_rm" : "working_weight",
+    target_metric: "one_rm",
     start_weight: Number(t.start_weight),
     goal_weight: Number(t.goal_weight),
     increment: Number(t.increment || 2.5),

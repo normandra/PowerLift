@@ -44,7 +44,7 @@ class BlockUpdateRequest(BaseModel):
 class ExerciseTargetInput(BaseModel):
     block_exercise_id: int
     plan_type: Optional[str] = None
-    target_metric: str = Field(default="working_weight", pattern=r"^(working_weight|one_rm)$")
+    target_metric: str = Field(default="one_rm", pattern=r"^(working_weight|one_rm)$")
     start_weight: float = Field(..., ge=0, le=1000)
     goal_weight: float = Field(..., ge=0, le=1000)
     increment: float = Field(default=2.5, gt=0, le=50)

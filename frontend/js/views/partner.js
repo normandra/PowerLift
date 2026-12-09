@@ -99,6 +99,7 @@ export function renderPartnerView(containerEl, actions) {
 
   const isBw = state.partner.selectedChartSlug === "__bodyweight__";
   const selectedEx = !isBw ? exercises.find((e) => e.slug === state.partner.selectedChartSlug) : null;
+  const showOrmToggle = !isBw && selectedEx?.target_metric !== "one_rm";
 
   const compareCardsHtml = today_cards
     .map((pc) => {
@@ -284,7 +285,7 @@ export function renderPartnerView(containerEl, actions) {
       <div class="row-between" style="flex-wrap:wrap;gap:8px;">
         <h3 class="section-title" style="margin:0;">${escapeHtml(profile.display_name || "Partner")}'s Charts</h3>
         ${
-          !isBw
+          showOrmToggle
             ? `
               <label class="row-inline small muted" style="cursor:pointer;">
                 <input type="checkbox" id="p-toggle-1rm" ${state.partner.showOneRmOverlay ? "checked" : ""} style="width:auto;" />
@@ -313,7 +314,7 @@ export function renderPartnerView(containerEl, actions) {
                 <div style="font-weight:700;font-size:15px;">${escapeHtml(selectedEx.name)}</div>
                 <div class="small muted">${
                   selectedEx.has_target
-                    ? `Target curve: ${escapeHtml(String(selectedEx.start_weight))} kg → ${escapeHtml(String(selectedEx.goal_weight))} kg`
+                    ? `1RM target curve: ${escapeHtml(String(selectedEx.start_weight))} kg → ${escapeHtml(String(selectedEx.goal_weight))} kg`
                     : "Actual logged lifts"
                 }</div>
               </div>
@@ -328,7 +329,7 @@ export function renderPartnerView(containerEl, actions) {
         ${
           isBw
             ? `<span><span style="color:#9AA5B8;">---</span> Daily Bodyweight Target</span><span><span style="color:#34D399;">●</span> On track</span><span><span style="color:var(--coral);">●</span> Off pace</span>`
-            : `<span><span style="color:#9AA5B8;">---</span> Target Curve</span><span><span style="color:#34D399;">●</span> Hit / Beat</span><span><span style="color:var(--coral);">●</span> Missed</span>${state.partner.showOneRmOverlay ? `<span><span style="color:#FBBF24;">—</span> 1RM / Est. 1RM</span>` : ""}`
+            : `<span><span style="color:#9AA5B8;">---</span> Target Curve</span><span><span style="color:#34D399;">●</span> Hit / Beat</span><span><span style="color:var(--coral);">●</span> Missed</span>${showOrmToggle && state.partner.showOneRmOverlay ? `<span><span style="color:#FBBF24;">—</span> 1RM / Est. 1RM</span>` : ""}`
         }
       </div>
     </section>

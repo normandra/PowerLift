@@ -80,9 +80,9 @@ def ensure_demo_user(conn: sqlite3.Connection) -> Dict[str, Any]:
     plan_id = c_p.lastrowid
 
     targets = [
-        ("squat", "linear", "working_weight", 60.0, 120.0, 2.5, {}),
-        ("bench", "linear", "working_weight", 50.0, 100.0, 2.5, {}),
-        ("deadlift", "linear", "working_weight", 80.0, 160.0, 2.5, {}),
+        ("squat", "linear", "one_rm", 90.0, 130.0, 2.5, {}),
+        ("bench", "linear", "one_rm", 75.0, 105.0, 2.5, {}),
+        ("deadlift", "linear", "one_rm", 120.0, 160.0, 2.5, {}),
     ]
     for slug, ptype, metric, sw, gw, inc, cfg in targets:
         conn.execute(

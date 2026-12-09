@@ -9,9 +9,9 @@ import { THEMES, avatarHtml, companionArtHtml, escapeHtml, fmtKg, renderCompanio
 const GOOGLE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#34A853" d="M12 24c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.65 0-4.9-1.79-5.7-4.2H2.51v2.64A12 12 0 0 0 12 24z"/><path fill="#4285F4" d="M23.5 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.46a5.52 5.52 0 0 1-2.4 3.63l3.3 2.56c1.93-1.78 3.14-4.41 3.14-8.22z"/><path fill="#FBBC05" d="M5.92 14.35a7.2 7.2 0 0 1 0-4.7V7.01H2.51a12 12 0 0 0 0 9.98l3.41-2.64z"/><path fill="#EA4335" d="M12 4.75c1.5 0 2.84.52 3.9 1.52l2.92-2.92C17.05 1.7 14.74.75 12 .75A12 12 0 0 0 2.51 7.01l3.41 2.64C6.72 7.24 9.15 4.75 12 4.75z"/></svg>`;
 
 function defaultWeightsForSlug(slug) {
-  if (slug === "squat") return { start: 60, goal: 120, inc: 2.5 };
-  if (slug === "bench") return { start: 50, goal: 100, inc: 2.5 };
-  if (slug === "deadlift") return { start: 80, goal: 160, inc: 2.5 };
+  if (slug === "squat") return { start: 90, goal: 130, inc: 2.5 };
+  if (slug === "bench") return { start: 75, goal: 105, inc: 2.5 };
+  if (slug === "deadlift") return { start: 120, goal: 160, inc: 2.5 };
   return { start: 40, goal: 80, inc: 2.5 };
 }
 
@@ -305,7 +305,6 @@ export function renderSetupView(containerEl, actions) {
                 const sw = existing ? existing.start_weight : defs.start;
                 const gw = existing ? existing.goal_weight : defs.goal;
                 const inc = existing ? existing.increment : ex.default_increment || defs.inc;
-                const metric = existing ? existing.target_metric : "working_weight";
                 const exPlan = existing ? existing.plan_type : selectedPlanType;
                 const cfg = existing?.config || {};
                 const tracked = ex.is_tracked !== false;
@@ -339,19 +338,16 @@ export function renderSetupView(containerEl, actions) {
                           )
                           .join("")}
                       </select>
-                      <select data-field="target_metric" aria-label="Target metric for ${escapeHtml(ex.name)}">
-                        <option value="working_weight" ${metric === "working_weight" ? "selected" : ""}>Target Working Wt</option>
-                        <option value="one_rm" ${metric === "one_rm" ? "selected" : ""}>Target 1RM</option>
-                      </select>
+                      <span class="badge badge-plan" style="align-self:center;white-space:nowrap;">Target 1RM</span>
                     </div>
 
                     <div class="grid-3">
                       <div class="form-field">
-                        <label>Start (kg)</label>
+                        <label>Start 1RM (kg)</label>
                         <input type="number" step="0.25" min="0" data-field="start_weight" value="${escapeHtml(sw)}" required />
                       </div>
                       <div class="form-field">
-                        <label>Goal (kg)</label>
+                        <label>Goal 1RM (kg)</label>
                         <input type="number" step="0.25" min="0" data-field="goal_weight" value="${escapeHtml(gw)}" required />
                       </div>
                       <div class="form-field">
@@ -602,13 +598,9 @@ export function renderSetupView(containerEl, actions) {
     masterSelect.addEventListener("change", () => {
       updateDesc();
       const newType = masterSelect.value;
-      const preset = presets.find((x) => x.id === newType);
       for (const cardEl of planForm.querySelectorAll("[data-ex-target]:not([data-paused])")) {
         const pSel = cardEl.querySelector('[data-field="plan_type"]');
         pSel.value = newType;
-        if (preset?.default_metric) {
-          cardEl.querySelector('[data-field="target_metric"]').value = preset.default_metric;
-        }
         syncExtraFields(cardEl, newType);
       }
     });
@@ -642,7 +634,7 @@ export function renderSetupView(containerEl, actions) {
       return {
         block_exercise_id: String(cardEl.getAttribute("data-ex-target")),
         plan_type: ptype,
-        target_metric: cardEl.querySelector('[data-field="target_metric"]').value,
+        target_metric: "one_rm",
         start_weight: Number(cardEl.querySelector('[data-field="start_weight"]').value),
         goal_weight: Number(cardEl.querySelector('[data-field="goal_weight"]').value),
         increment: Number(cardEl.querySelector('[data-field="increment"]').value),
@@ -675,7 +667,7 @@ export function renderSetupView(containerEl, actions) {
       return {
         block_exercise_id: exId,
         plan_type: t.plan_type,
-        target_metric: t.target_metric,
+        target_metric: "one_rm",
         start_weight: Number(t.start_weight),
         goal_weight: Number(t.goal_weight),
         increment: Number(t.increment),

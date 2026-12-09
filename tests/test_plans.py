@@ -10,6 +10,7 @@ from backend.plans import (
     evaluate_bodyweight_against_target,
     evaluate_lift_against_target,
     mround,
+    suggested_working_weight,
 )
 
 
@@ -218,3 +219,21 @@ def test_sets_summary_uses_rpe_and_keeps_tuple_shape():
     # blank RPE sets are unchanged
     assert compute_sets_summary([{"weight": 90, "reps": 2}])[1] == 96.0
     assert compute_sets_summary([]) == (None, None, 0.0)
+
+
+def test_suggested_working_weight_and_day_target_suggestions():
+    assert suggested_working_weight(100.0, 5, 2.5) == 85.0
+    assert suggested_working_weight(100.0, 3, 2.5) == 90.0
+    assert suggested_working_weight(120.0, 5, 2.5) == 102.5
+    assert suggested_working_weight(120.0, 3, 2.5) == 110.0
+    assert suggested_working_weight(70.0, 5, 2.5) == 60.0
+    assert suggested_working_weight(70.0, 3, 2.5) == 62.5
+    assert suggested_working_weight(101.0, 1, 2.5) == 100.0
+    assert suggested_working_weight(0.0, 5) is None
+    assert suggested_working_weight(100.0, 0) is None
+    assert suggested_working_weight(float("nan"), 5) is None
+
+    day_t = compute_exercise_day_target("linear", 1, 98, 100.0, 140.0, 2.5)
+    assert day_t["target"] == 100.0
+    assert day_t["suggested_5rep"] == 85.0
+    assert day_t["suggested_3rep"] == 90.0

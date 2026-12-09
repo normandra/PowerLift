@@ -7,14 +7,14 @@ export const PLAN_PRESETS = [
     id: "linear",
     title: "Linear Target Curve",
     short_summary: "Start-to-goal daily strength curve with plate rounding (matches your Google Sheets).",
-    default_metric: "working_weight",
+    default_metric: "one_rm",
     fields: ["start_weight", "goal_weight", "increment", "target_metric"],
   },
   {
     id: "531",
     title: "5/3/1 Waves",
     short_summary: "Jim Wendler 4-week waves (5s / 3s / 5-3-1 / Deload) with auto Training Max bumps.",
-    default_metric: "working_weight",
+    default_metric: "one_rm",
     fields: ["start_weight", "goal_weight", "increment", "training_max", "cycle_increment"],
   },
   {
@@ -28,14 +28,14 @@ export const PLAN_PRESETS = [
     id: "gzclp",
     title: "GZCLP / Double Progression",
     short_summary: "Weekly step-loading progression with configurable rep scheme (e.g. 5x3+ or 3x5+).",
-    default_metric: "working_weight",
+    default_metric: "one_rm",
     fields: ["start_weight", "goal_weight", "increment", "weekly_increment", "rep_scheme"],
   },
   {
     id: "custom",
     title: "Custom Weekly Milestones",
     short_summary: "Define explicit week-by-week target weights (falls back to linear if left blank).",
-    default_metric: "working_weight",
+    default_metric: "one_rm",
     fields: ["start_weight", "goal_weight", "increment", "weekly_targets"],
   },
 ];
@@ -74,6 +74,16 @@ export function epley1rm(weight, reps, rpe = null) {
   const effReps = r + rir;
   if (effReps <= 1) return mround(w, 0.5);
   return mround(w * (1 + effReps / 30), 0.5);
+}
+
+/** Inverse Epley: estimate working weight for target 1RM at `reps`, rounded to `increment`. */
+export function suggestedWorkingWeight(target1rm, reps, increment = 2.5) {
+  const t = Number(target1rm);
+  const r = Number(reps);
+  if (!Number.isFinite(t) || !Number.isFinite(r) || t <= 0 || r <= 0) return null;
+  const inc = increment && Number(increment) > 0 ? Number(increment) : 2.5;
+  if (r <= 1) return mround(t, inc);
+  return mround(t / (1 + r / 30), inc);
 }
 
 function validSets(sets) {
@@ -218,6 +228,8 @@ export function computeExerciseDayTarget(
     return {
       target: topTarget,
       secondary_target: mround(tm, inc),
+      suggested_5rep: suggestedWorkingWeight(topTarget, 5, inc),
+      suggested_3rep: suggestedWorkingWeight(topTarget, 3, inc),
       prescription: setStrs.join(" · "),
       phase: `Cycle ${cycle + 1} · ${label}`,
     };
@@ -240,6 +252,8 @@ export function computeExerciseDayTarget(
     return {
       target: dailyMin,
       secondary_target: dailyMax,
+      suggested_5rep: suggestedWorkingWeight(dailyMin, 5, inc),
+      suggested_3rep: suggestedWorkingWeight(dailyMin, 3, inc),
       prescription: `Min ${fmtNum(dailyMin)} kg · Max ${fmtNum(dailyMax)} kg`,
       phase: `Daily Max · Week ${weekNum}`,
     };
@@ -253,6 +267,8 @@ export function computeExerciseDayTarget(
     return {
       target,
       secondary_target: null,
+      suggested_5rep: suggestedWorkingWeight(target, 5, inc),
+      suggested_3rep: suggestedWorkingWeight(target, 3, inc),
       prescription: `${repScheme} @ ${fmtNum(target)} kg`,
       phase: `Week ${weekIdx + 1}`,
     };
@@ -271,6 +287,8 @@ export function computeExerciseDayTarget(
     return {
       target,
       secondary_target: null,
+      suggested_5rep: suggestedWorkingWeight(target, 5, inc),
+      suggested_3rep: suggestedWorkingWeight(target, 3, inc),
       prescription: `Target ${fmtNum(target)} kg`,
       phase: `Week ${weekIdx + 1}`,
     };
@@ -283,6 +301,8 @@ export function computeExerciseDayTarget(
   return {
     target,
     secondary_target: null,
+    suggested_5rep: suggestedWorkingWeight(target, 5, inc),
+    suggested_3rep: suggestedWorkingWeight(target, 3, inc),
     prescription: `Target ${fmtNum(target)} kg`,
     phase: `Linear · Week ${weekNum}`,
   };
@@ -300,7 +320,7 @@ export function evaluateLiftAgainstTarget(
   actual1rm,
   est1rm,
   targetInfo,
-  targetMetric = "working_weight"
+  targetMetric = "one_rm"
 ) {
   const target = Number(targetInfo.target);
   const actualVal =

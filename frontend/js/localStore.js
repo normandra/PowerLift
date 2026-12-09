@@ -131,6 +131,7 @@ function buildBlockDetail(store, block) {
         const ex = exercises.find((e) => e.id === t.block_exercise_id);
         return {
           ...t,
+          target_metric: "one_rm",
           exercise_name: ex ? ex.name : "Lift",
           exercise_slug: ex ? ex.slug : "lift",
         };
@@ -185,7 +186,7 @@ function evaluateLog(block, log, targetCfg) {
     log.one_rm,
     log.estimated_1rm,
     tInfo,
-    targetCfg.target_metric || "working_weight"
+    "one_rm"
   );
   return {
     ...ev,
@@ -305,9 +306,9 @@ function seedSampleBlock(store) {
   });
 
   const targetsSpec = [
-    ["squat", 60, 120, 2.5],
-    ["bench", 50, 100, 2.5],
-    ["deadlift", 80, 160, 2.5],
+    ["squat", 90, 130, 2.5],
+    ["bench", 75, 105, 2.5],
+    ["deadlift", 120, 160, 2.5],
   ];
   for (const [slug, sw, gw, inc] of targetsSpec) {
     store.exercise_targets.push({
@@ -315,7 +316,7 @@ function seedSampleBlock(store) {
       member_plan_id: planId,
       block_exercise_id: exIds[slug],
       plan_type: "linear",
-      target_metric: "working_weight",
+      target_metric: "one_rm",
       start_weight: sw,
       goal_weight: gw,
       increment: inc,
@@ -699,7 +700,7 @@ export const localStore = {
         member_plan_id: plan.id,
         block_exercise_id: exObj.id,
         plan_type: t.plan_type || planType,
-        target_metric: t.target_metric || "working_weight",
+        target_metric: "one_rm",
         start_weight: Number(t.start_weight),
         goal_weight: Number(t.goal_weight),
         increment: Number(t.increment || 2.5),
@@ -939,7 +940,7 @@ export const localStore = {
       let bestEval = null;
       let bestOneRm = null;
       if (exWeekLogs.length) {
-        const metric = tCfg ? tCfg.target_metric : "working_weight";
+        const metric = "one_rm";
         const metricLogs = exWeekLogs.filter((l) => metricValueForLog(l, metric) !== null);
         if (metricLogs.length) {
           bestLog = metricLogs.reduce((best, cur) =>
@@ -1057,7 +1058,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
   const todayCards = exercises.map((ex) => {
     const tCfg = targetsByEx.get(ex.id) || null;
     const exLogs = logs.filter((l) => l.block_exercise_id === ex.id);
-    const targetMetric = tCfg ? tCfg.target_metric || "working_weight" : "working_weight";
+    const targetMetric = "one_rm";
     const latestLog = exLogs[exLogs.length - 1] || null;
     const latestMetricLog =
       [...exLogs].reverse().find((l) => metricValueForLog(l, targetMetric) !== null) || null;
@@ -1105,7 +1106,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
       }
       if (todayLog) todayEval = evaluateLog(block, todayLog, tCfg);
     } else if (exLogs.length) {
-      const vals = exLogs.map((l) => metricValueForLog(l, "working_weight")).filter((v) => v !== null);
+      const vals = exLogs.map((l) => metricValueForLog(l, "one_rm")).filter((v) => v !== null);
       if (vals.length) bestVal = Math.max(...vals);
     }
 
@@ -1260,7 +1261,7 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
     const actualPoints = exLogs.map((l) => {
       const dIdx = clampedDayIndex(block.start_date, l.log_date, dur);
       const ev = evaluateLog(block, l, tCfg);
-      const metric = tCfg ? tCfg.target_metric : "working_weight";
+      const metric = "one_rm";
       const val = metricValueForLog(l, metric);
       return {
         log_id: l.id,
@@ -1284,7 +1285,7 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
       slug: ex.slug,
       has_target: Boolean(tCfg),
       plan_type: tCfg ? tCfg.plan_type : null,
-      target_metric: tCfg ? tCfg.target_metric : "working_weight",
+      target_metric: "one_rm",
       start_weight: tCfg ? Number(tCfg.start_weight) : null,
       goal_weight: tCfg ? Number(tCfg.goal_weight) : null,
       target_series: targetSeries,

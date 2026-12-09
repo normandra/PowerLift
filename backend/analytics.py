@@ -142,7 +142,7 @@ def _evaluate_log(
         actual_1rm=log.get("one_rm"),
         est_1rm=log.get("estimated_1rm"),
         target_info=t_info,
-        target_metric=target_cfg.get("target_metric", "working_weight"),
+        target_metric=target_cfg.get("target_metric", "one_rm"),
     )
     ev["day_number"] = d_idx
     ev["prescription"] = t_info["prescription"]
@@ -207,7 +207,7 @@ def get_block_dashboard(
         ex_id = ex["id"]
         t_cfg = targets_by_ex.get(ex_id)
         ex_logs = [l for l in logs if l["block_exercise_id"] == ex_id]
-        target_metric = t_cfg.get("target_metric", "working_weight") if t_cfg else "working_weight"
+        target_metric = t_cfg.get("target_metric", "one_rm") if t_cfg else "one_rm"
         latest_log = ex_logs[-1] if ex_logs else None
         latest_metric_log = next(
             (l for l in reversed(ex_logs) if _metric_value_for_log(l, target_metric) is not None),
@@ -273,7 +273,7 @@ def get_block_dashboard(
             if today_log:
                 today_eval = _evaluate_log(block, today_log, t_cfg)
         elif ex_logs:
-            vals = [v for v in (_metric_value_for_log(l, "working_weight") for l in ex_logs) if v is not None]
+            vals = [v for v in (_metric_value_for_log(l, "one_rm") for l in ex_logs) if v is not None]
             if vals:
                 best_val = max(vals)
 
@@ -507,7 +507,7 @@ def get_weekly_recap(
         best_eval = None
         best_one_rm = None
         if ex_week_logs:
-            metric = t_cfg.get("target_metric", "working_weight") if t_cfg else "working_weight"
+            metric = t_cfg.get("target_metric", "one_rm") if t_cfg else "one_rm"
             metric_logs = [l for l in ex_week_logs if _metric_value_for_log(l, metric) is not None]
             if metric_logs:
                 best_log = max(
@@ -616,7 +616,7 @@ def get_block_charts(
         for l in ex_logs:
             d_idx = clamped_day_index(block["start_date"], l["log_date"], duration_days)
             ev = _evaluate_log(block, l, t_cfg)
-            metric = t_cfg.get("target_metric", "working_weight") if t_cfg else "working_weight"
+            metric = t_cfg.get("target_metric", "one_rm") if t_cfg else "one_rm"
             val = _metric_value_for_log(l, metric)
             norm_pct = (
                 compute_normalized_progress(
@@ -650,7 +650,7 @@ def get_block_charts(
                 "slug": ex["slug"],
                 "has_target": t_cfg is not None,
                 "plan_type": t_cfg["plan_type"] if t_cfg else None,
-                "target_metric": t_cfg.get("target_metric", "working_weight") if t_cfg else "working_weight",
+                "target_metric": t_cfg.get("target_metric", "one_rm") if t_cfg else "one_rm",
                 "start_weight": float(t_cfg["start_weight"]) if t_cfg else None,
                 "goal_weight": float(t_cfg["goal_weight"]) if t_cfg else None,
                 "target_series": target_series,
