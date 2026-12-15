@@ -87,7 +87,7 @@ export function renderWeeklyView(containerEl, actions) {
 
       ${
         wk.prs.length
-          ? `<div class="small">🏆 <strong>Weekly PRs:</strong> ${wk.prs.map((p) => `${escapeHtml(p.exercise_name)} ${escapeHtml(fmtKg(p.working_weight || p.one_rm))}`).join(", ")}</div>`
+          ? `<div class="small">🏆 <strong>Weekly PRs:</strong> ${wk.prs.map((p) => `${escapeHtml(p.exercise_name)} ${escapeHtml(fmtKg(p.one_rm ?? p.working_weight))}`).join(", ")}</div>`
           : ""
       }
     </div>

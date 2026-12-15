@@ -248,7 +248,7 @@ export function renderSetupView(containerEl, actions) {
         <div class="row-between" style="flex-wrap:wrap;gap:8px;">
           <div>
             <h3 class="section-title" style="margin:0;">Training Plan — ${escapeHtml(blkDetail.block.name)}</h3>
-            <div class="small muted">Configure your progression model and daily targets for each lift.</div>
+            <div class="small muted">Configure your progression model and daily 1RM targets for each lift.</div>
           </div>
         </div>
 

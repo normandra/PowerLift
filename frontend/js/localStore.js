@@ -11,10 +11,12 @@ import {
   computeExerciseDayTarget,
   computeNormalizedProgress,
   computeSetsSummary,
+  countValidSets,
   dayIndex,
   dayToDateStr,
   evaluateBodyweightAgainstTarget,
   evaluateLiftAgainstTarget,
+  pickTopSet,
 } from "./plansEngine.js";
 import { todayIso } from "./state.js";
 
@@ -939,6 +941,7 @@ export const localStore = {
       let bestLog = null;
       let bestEval = null;
       let bestOneRm = null;
+      let bestWorkingWeight = null;
       if (exWeekLogs.length) {
         const metric = "one_rm";
         const metricLogs = exWeekLogs.filter((l) => metricValueForLog(l, metric) !== null);
@@ -948,6 +951,11 @@ export const localStore = {
           );
           bestEval = evaluateLog(block, bestLog, tCfg);
         }
+        const wwVals = exWeekLogs
+          .map((l) => l.working_weight)
+          .filter((v) => v !== null && v !== undefined)
+          .map(Number);
+        if (wwVals.length) bestWorkingWeight = Math.max(...wwVals);
         const ormVals = exWeekLogs
           .map((l) => l.one_rm ?? l.estimated_1rm)
           .filter((v) => v !== null && v !== undefined)
@@ -961,7 +969,7 @@ export const localStore = {
         sessions: exWeekLogs.length,
         week_target: weekTargetInfo ? weekTargetInfo.target : null,
         prescription: weekTargetInfo ? weekTargetInfo.prescription : null,
-        best_working_weight: bestLog ? bestLog.working_weight : null,
+        best_working_weight: bestWorkingWeight,
         best_one_rm: bestOneRm,
         status: bestEval
           ? bestEval.status
@@ -1263,13 +1271,17 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
       const ev = evaluateLog(block, l, tCfg);
       const metric = "one_rm";
       const val = metricValueForLog(l, metric);
+      const topSet = pickTopSet(l.sets);
+      const setCount = countValidSets(l.sets);
       return {
         log_id: l.id,
         day: dIdx,
         date: l.log_date,
-        working_weight: l.working_weight,
+        working_weight: l.working_weight ?? topSet?.weight ?? null,
         one_rm: l.one_rm,
         estimated_1rm: l.estimated_1rm,
+        top_set: topSet,
+        set_count: setCount,
         metric_value: val,
         target: ev ? ev.target : null,
         delta: ev ? ev.delta : null,

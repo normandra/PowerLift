@@ -6,10 +6,12 @@ from backend.plans import (
     compute_exercise_day_target,
     compute_normalized_progress,
     compute_sets_summary,
+    count_valid_sets,
     epley_1rm,
     evaluate_bodyweight_against_target,
     evaluate_lift_against_target,
     mround,
+    pick_top_set,
     suggested_working_weight,
 )
 
@@ -237,3 +239,22 @@ def test_suggested_working_weight_and_day_target_suggestions():
     assert day_t["target"] == 100.0
     assert day_t["suggested_5rep"] == 85.0
     assert day_t["suggested_3rep"] == 90.0
+
+
+def test_pick_top_set_and_count_valid_sets():
+    sets = [
+        {"weight": 0, "reps": 5},
+        {"weight": 70, "reps": 5, "rpe": 7},
+        {"weight": 90, "reps": 2, "rpe": 8},
+        {"weight": 90, "reps": 2, "rpe": 9},
+        {"weight": 85, "reps": 0, "rpe": 8},
+    ]
+    assert count_valid_sets(sets) == 3
+    assert pick_top_set(sets) == {"weight": 90.0, "reps": 2, "rpe": 9.0}
+    assert pick_top_set([{"weight": 80, "reps": 5}, {"weight": 80, "reps": 6}]) == {
+        "weight": 80.0,
+        "reps": 6,
+        "rpe": None,
+    }
+    assert count_valid_sets([]) == 0
+    assert pick_top_set([]) is None

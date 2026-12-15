@@ -6,7 +6,7 @@ export const PLAN_PRESETS = [
   {
     id: "linear",
     title: "Linear Target Curve",
-    short_summary: "Start-to-goal daily strength curve with plate rounding (matches your Google Sheets).",
+    short_summary: "Start-to-goal daily 1RM curve with plate rounding and 5-rep / 3-rep working suggestions.",
     default_metric: "one_rm",
     fields: ["start_weight", "goal_weight", "increment", "target_metric"],
   },

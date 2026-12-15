@@ -10,7 +10,7 @@ PLAN_PRESETS: List[Dict[str, Any]] = [
     {
         "id": "linear",
         "title": "Linear Target Curve",
-        "short_summary": "Start-to-goal daily strength curve with plate rounding (matches your Google Sheets).",
+        "short_summary": "Start-to-goal daily 1RM curve with plate rounding and 5-rep / 3-rep working suggestions.",
         "default_metric": "one_rm",
         "fields": ["start_weight", "goal_weight", "increment", "target_metric"],
     },
@@ -59,15 +59,22 @@ def mround(value: float, increment: float) -> float:
     return float(result.normalize()) if result != 0 else 0.0
 
 
-def _rir_from_rpe(rpe: Optional[float]) -> float:
-    """Reps in reserve from RPE (Tuchscherer), capped at 4; 0 when RPE is blank/invalid."""
+def _parse_rpe(rpe: Any) -> Optional[float]:
     if rpe is None or rpe == "":
-        return 0.0
+        return None
     try:
         p = float(rpe)
     except (TypeError, ValueError):
-        return 0.0
+        return None
     if not math.isfinite(p) or p < 1 or p > 10:
+        return None
+    return p
+
+
+def _rir_from_rpe(rpe: Optional[float]) -> float:
+    """Reps in reserve from RPE (Tuchscherer), capped at 4; 0 when RPE is blank/invalid."""
+    p = _parse_rpe(rpe)
+    if p is None:
         return 0.0
     return min(4.0, max(0.0, 10.0 - p))
 
@@ -104,6 +111,49 @@ def suggested_working_weight(
     if r <= 1:
         return mround(t, inc)
     return mround(t / (1.0 + r / 30.0), inc)
+
+
+def _valid_sets(sets: Optional[List[Dict[str, Any]]]) -> List[Tuple[float, int, Optional[float]]]:
+    valid: List[Tuple[float, int, Optional[float]]] = []
+    if not sets:
+        return valid
+    for s in sets:
+        if not isinstance(s, dict):
+            continue
+        try:
+            w = float(s.get("weight") or 0)
+            reps = int(s.get("reps") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(w) or w <= 0 or reps <= 0:
+            continue
+        valid.append((w, reps, _parse_rpe(s.get("rpe"))))
+    return valid
+
+
+def count_valid_sets(sets: Optional[List[Dict[str, Any]]]) -> int:
+    """Count valid sets with positive weight and reps."""
+    return len(_valid_sets(sets))
+
+
+def pick_top_set(sets: Optional[List[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """Heaviest valid set; ties -> more reps -> higher RPE. Returns dict or None."""
+    best: Optional[Tuple[float, int, float]] = None
+    for w, reps, rpe in _valid_sets(sets):
+        rpe_cmp = rpe if rpe is not None else -1.0
+        if (
+            best is None
+            or w > best[0]
+            or (w == best[0] and (reps > best[1] or (reps == best[1] and rpe_cmp > best[2])))
+        ):
+            best = (w, reps, rpe_cmp)
+    if best is None:
+        return None
+    return {
+        "weight": best[0],
+        "reps": best[1],
+        "rpe": best[2] if best[2] >= 0 else None,
+    }
 
 
 def compute_sets_summary(

@@ -489,3 +489,6 @@ def test_multiset_rpe_log_dashboard_e1rm(tmp_path, monkeypatch):
     charts = client.get(f"/api/blocks/{block_id}/charts?ref_date=2026-11-12").json()
     dl_chart = next(e for e in charts["exercises"] if e["name"] == "Deadlift")
     assert dl_chart["actual_points"][0]["estimated_1rm"] == 99.0
+    assert dl_chart["actual_points"][0]["working_weight"] == 90.0
+    assert dl_chart["actual_points"][0]["top_set"] == {"weight": 90.0, "reps": 2, "rpe": 9.0}
+    assert dl_chart["actual_points"][0]["set_count"] == 4

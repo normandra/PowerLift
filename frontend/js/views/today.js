@@ -181,7 +181,7 @@ export function renderTodayView(containerEl, actions) {
             <div class="rep-suggest-row">
               ${
                 s5 != null
-                  ? `<button type="button" class="rep-suggest-chip" data-log-ex="${escapeHtml(c.block_exercise_id)}" data-log-reps="5" data-log-weight="${escapeHtml(s5)}" title="Log 5-rep working set for ${escapeHtml(c.name)}">
+                  ? `<button type="button" class="rep-suggest-chip" data-log-ex="${escapeHtml(c.block_exercise_id)}" data-log-reps="5" data-log-weight="${escapeHtml(s5)}" title="Suggested 5-rep working weight for today's 1RM target — tap to log">
                       <span class="rep-suggest-label">5 reps</span>
                       <strong class="num">${escapeHtml(fmtKg(s5))}</strong>
                     </button>`
@@ -189,7 +189,7 @@ export function renderTodayView(containerEl, actions) {
               }
               ${
                 s3 != null
-                  ? `<button type="button" class="rep-suggest-chip" data-log-ex="${escapeHtml(c.block_exercise_id)}" data-log-reps="3" data-log-weight="${escapeHtml(s3)}" title="Log 3-rep working set for ${escapeHtml(c.name)}">
+                  ? `<button type="button" class="rep-suggest-chip" data-log-ex="${escapeHtml(c.block_exercise_id)}" data-log-reps="3" data-log-weight="${escapeHtml(s3)}" title="Suggested 3-rep working weight for today's 1RM target — tap to log">
                       <span class="rep-suggest-label">3 reps</span>
                       <strong class="num">${escapeHtml(fmtKg(s3))}</strong>
                     </button>`
@@ -206,7 +206,7 @@ export function renderTodayView(containerEl, actions) {
             ? `
               <div>
                 <div class="row-between small muted" style="margin-bottom:4px;">
-                  <span>${escapeHtml(fmtKg(c.start_weight))} → ${escapeHtml(fmtKg(c.goal_weight))}</span>
+                  <span>1RM ${escapeHtml(fmtKg(c.start_weight))} → ${escapeHtml(fmtKg(c.goal_weight))}</span>
                   <span class="num">${c.pct_to_goal}%</span>
                 </div>
                 <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, c.pct_to_goal))}%"></div></div>

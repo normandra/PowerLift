@@ -116,12 +116,12 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         <div class="grid-2">
           <div class="form-field">
-            <label for="lw-weight">Working Weight (kg)</label>
+            <label for="lw-weight">Top Set / Working Wt (kg)</label>
             <input id="lw-weight" type="number" step="0.25" min="0" placeholder="e.g. 60" />
             <div class="row-inline" id="lw-quick-btns" style="margin-top:4px;flex-wrap:wrap;"></div>
           </div>
           <div class="form-field">
-            <label for="lw-1rm">1RM / Top Single (kg, optional)</label>
+            <label for="lw-1rm">Actual 1RM (kg, optional)</label>
             <input id="lw-1rm" type="number" step="0.25" min="0" placeholder="Optional" />
           </div>
         </div>
@@ -217,7 +217,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
               toggleSetsBtn.textContent = "− Hide Sets × Reps × RPE";
               setRows[0] = { weight: String(w), reps: r, rpe: setRows[0]?.rpe || "" };
               oneRmIn.value = "";
-              manualWorkingWeight = true;
+              manualWorkingWeight = false;
               wwIn.value = String(w);
               renderSets();
               refreshPreview();
@@ -262,12 +262,13 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         if (tVal != null && metricVal != null && !Number.isNaN(metricVal)) {
           const delta = Math.round((metricVal - tVal) * 100) / 100;
+          const targetNoun = isOneRmMetric ? "1RM target" : "target";
           if (delta > 0) {
-            evalEl.innerHTML = `<span class="badge badge-beat">🔥 Beats target by +${fmtKg(delta)}</span>`;
+            evalEl.innerHTML = `<span class="badge badge-beat">🔥 Beats ${targetNoun} by +${fmtKg(delta)}</span>`;
           } else if (delta === 0) {
-            evalEl.innerHTML = `<span class="badge badge-hit">✅ Right on target</span>`;
+            evalEl.innerHTML = `<span class="badge badge-hit">✅ Right on ${targetNoun}</span>`;
           } else {
-            evalEl.innerHTML = `<span class="badge badge-missed">⚡ ${fmtKg(delta)} vs target</span>`;
+            evalEl.innerHTML = `<span class="badge badge-missed">⚡ ${fmtKg(delta)} vs ${targetNoun}</span>`;
           }
         } else if (isOneRmMetric && tVal != null && wwVal != null && !Number.isNaN(wwVal)) {
           evalEl.innerHTML = `<span class="dim">Add sets × reps (or 1RM) to score vs ${escapeHtml(fmtKg(tVal))} 1RM target</span>`;

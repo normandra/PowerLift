@@ -38,7 +38,8 @@ export function renderProgressView(containerEl, actions) {
 
   const isBw = state.selectedChartSlug === "__bodyweight__";
   const selectedEx = !isBw ? exercises.find((e) => e.slug === state.selectedChartSlug) : null;
-  const showOrmToggle = !isBw && selectedEx?.target_metric !== "one_rm";
+  const isOneRmTarget = !isBw && selectedEx?.target_metric === "one_rm";
+  const toggleLabel = isOneRmTarget ? "Show Working Wt (Top Set)" : "Show 1RM / Est. 1RM";
 
   containerEl.innerHTML = `
     <div class="card" style="display:flex;flex-direction:column;gap:12px;">
@@ -46,11 +47,11 @@ export function renderProgressView(containerEl, actions) {
         <h3 class="section-title" style="margin:0;">Strength & Target Curves</h3>
         <div class="row-inline" style="flex-wrap:wrap;">
           ${
-            showOrmToggle
+            !isBw
               ? `
                 <label class="row-inline small muted" style="cursor:pointer;">
                   <input type="checkbox" id="toggle-1rm" ${state.showOneRmOverlay ? "checked" : ""} style="width:auto;" />
-                  <span>Show 1RM / Est. 1RM</span>
+                  <span>${toggleLabel}</span>
                 </label>
               `
               : ""
@@ -77,8 +78,8 @@ export function renderProgressView(containerEl, actions) {
                 <div style="font-weight:700;font-size:15px;">${escapeHtml(selectedEx.name)}</div>
                 <div class="small muted">${
                   selectedEx.has_target
-                    ? `1RM target curve: ${escapeHtml(String(selectedEx.start_weight))} kg → ${escapeHtml(String(selectedEx.goal_weight))} kg`
-                    : "Actual logged lifts"
+                    ? `1RM target curve: ${escapeHtml(String(selectedEx.start_weight))} kg → ${escapeHtml(String(selectedEx.goal_weight))} kg · Tap any dot for top set &amp; reps`
+                    : "Logged 1RM / e1RM &amp; working weights · Tap any dot for top set &amp; reps"
                 }</div>
               </div>
             </div>
@@ -92,7 +93,9 @@ export function renderProgressView(containerEl, actions) {
         ${
           isBw
             ? `<span><span style="color:#9AA5B8;">---</span> Daily Bodyweight Target</span><span><span style="color:#34D399;">●</span> On track</span><span><span style="color:var(--coral);">●</span> Off pace</span>`
-            : `<span><span style="color:#9AA5B8;">---</span> Target Curve</span><span><span style="color:#34D399;">●</span> Hit / Beat</span><span><span style="color:var(--coral);">●</span> Missed</span>${showOrmToggle && state.showOneRmOverlay ? `<span><span style="color:#FBBF24;">—</span> 1RM / Est. 1RM</span>` : ""}`
+            : isOneRmTarget
+            ? `<span><span style="color:#9AA5B8;">---</span> 1RM Target</span><span><span style="color:#34D399;">●</span> 1RM Hit / Beat</span><span><span style="color:var(--coral);">●</span> 1RM Missed</span>${state.showOneRmOverlay ? `<span><span style="color:#FBBF24;">—</span> Working Wt (Top Set)</span>` : ""}`
+            : `<span><span style="color:#9AA5B8;">---</span> Target Curve</span><span><span style="color:#34D399;">●</span> Hit / Beat</span><span><span style="color:var(--coral);">●</span> Missed</span>${state.showOneRmOverlay ? `<span><span style="color:#FBBF24;">—</span> 1RM / Est. 1RM</span>` : ""}`
         }
       </div>
     </div>

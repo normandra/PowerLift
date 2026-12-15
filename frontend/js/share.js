@@ -4,6 +4,7 @@
  */
 
 import { mountModal } from "./modals.js";
+import { pickTopSet } from "./plansEngine.js";
 import { THEMES, companionImageSrc, escapeHtml, fmtDelta, fmtKg, showToast, state } from "./state.js";
 
 const CARD_PALETTES = {
@@ -285,12 +286,18 @@ function drawCanvasChart(ctx, box, exChart, totalDays, currentDay, pal, opts = {
   const targetSeries = exChart?.target_series || [];
   const actuals = exChart?.actual_points || [];
   const dur = Math.max(2, totalDays || 98);
+  const isOneRmTarget = exChart?.target_metric === "one_rm";
+  const secValOf = (a) =>
+    isOneRmTarget ? a.working_weight ?? a.top_set?.weight ?? null : a.one_rm ?? a.estimated_1rm ?? null;
 
   const vals = [];
   for (const t of targetSeries) vals.push(t.target);
   for (const a of actuals) {
     if (a.metric_value != null) vals.push(a.metric_value);
-    if (show1Rm && (a.one_rm ?? a.estimated_1rm) != null) vals.push(a.one_rm ?? a.estimated_1rm);
+    if (show1Rm && !mini) {
+      const sv = secValOf(a);
+      if (sv != null) vals.push(sv);
+    }
   }
 
   const labelPx = mini ? (opts.labelPx || 16) : 22;
@@ -396,25 +403,23 @@ function drawCanvasChart(ctx, box, exChart, totalDays, currentDay, pal, opts = {
     ctx.restore();
   }
 
-  // 1RM overlay line (full charts only)
-  if (show1Rm && !mini) {
-    const ormPts = actuals.filter((a) => (a.one_rm ?? a.estimated_1rm) != null);
-    if (ormPts.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = pal.amber;
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 3.5;
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      ormPts.forEach((a, i) => {
-        const px = xOf(a.day);
-        const py = yOf(a.one_rm ?? a.estimated_1rm);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      ctx.restore();
-    }
+  // Secondary overlay line (Working Wt when target_metric === "one_rm", else 1RM/e1RM)
+  const secOverlayPts = show1Rm && !mini ? actuals.filter((a) => secValOf(a) != null) : [];
+  if (secOverlayPts.length > 1) {
+    ctx.save();
+    ctx.strokeStyle = pal.amber;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    secOverlayPts.forEach((a, i) => {
+      const px = xOf(a.day);
+      const py = yOf(secValOf(a));
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Actual working line with soft area + glow
@@ -479,6 +484,20 @@ function drawCanvasChart(ctx, box, exChart, totalDays, currentDay, pal, opts = {
     ctx.lineWidth = mini ? 3 : 3;
     ctx.stroke();
   });
+
+  if (secOverlayPts.length) {
+    secOverlayPts.forEach((a) => {
+      const px = xOf(a.day);
+      const py = yOf(secValOf(a));
+      ctx.beginPath();
+      ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = pal.amber;
+      ctx.fill();
+      ctx.strokeStyle = pal.bg;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
+  }
 }
 
 function drawFooter(ctx, W, H, pad, displayName, pal, sbdTotal = null) {
@@ -614,7 +633,7 @@ function panelBase(ctx, x, y, w, h, pal) {
 }
 
 function goalLine(c) {
-  return c.has_target ? `Goal ${fmtKg(c.goal_weight)}  ·  ${c.pct_to_goal}%` : "Open goal";
+  return c.has_target ? `Goal 1RM ${fmtKg(c.goal_weight)}  ·  ${c.pct_to_goal}%` : "Open goal";
 }
 
 /** Story: wide lift panel = left info column (~44%) + right mini target-vs-actual chart (~56%). */
@@ -666,9 +685,9 @@ function drawStoryLiftPanel(ctx, c, img, exChart, box, charts, pal) {
   ctx.font = `700 15px ${FONT_MONO}`;
   setLetterSpacing(ctx, 1.5);
   ctx.fillStyle = pal.dim;
-  ctx.fillText("TARGET vs ACTUAL", rx + 22, ry + 20);
+  ctx.fillText("1RM TARGET vs e1RM", rx + 22, ry + 20);
   ctx.textAlign = "right";
-  ctx.fillText("┄ PLAN   ● LOGGED", rx + rw - 22, ry + 20);
+  ctx.fillText("┄ 1RM PLAN   ● e1RM", rx + rw - 22, ry + 20);
   setLetterSpacing(ctx, 0);
   drawCanvasChart(
     ctx,
@@ -811,9 +830,13 @@ async function renderShareCardToCanvas(canvas, opts) {
     ctx.fillStyle = pal.text;
     ctx.fillText(fitText(ctx, card ? card.name : "Lift", W - pad - titleX - 220), titleX, y + 6);
 
-    const metricVal = currentValueOf(card);
+    const latestLog = card?.latest_metric_log ?? card?.latest_log;
     const latest1Rm =
-      card?.latest_1rm ?? (card?.latest_log ? card.latest_log.one_rm ?? card.latest_log.estimated_1rm : null);
+      card?.latest_1rm ?? (card?.latest_log ? card.latest_log.one_rm ?? card.latest_log.estimated_1rm : null) ?? currentValueOf(card);
+    const topSet = latestLog ? pickTopSet(latestLog.sets) : null;
+    const topSetDisplay = topSet
+      ? `${fmtKg(topSet.weight)} × ${topSet.reps}`
+      : fmtKg(latestLog?.working_weight);
 
     const badge = evBadgeOf(card, pal);
     if (badge) drawPill(ctx, W - pad, y + 6, 44, badge.text, badge.color, pal, "right", 20);
@@ -825,10 +848,10 @@ async function renderShareCardToCanvas(canvas, opts) {
     const tileW = (W - pad * 2 - tileGap) / 2;
     const tileH = isStory ? 150 : 98;
     const spotlightTiles = [
-      { label: "CURRENT", val: fmtKg(metricVal), color: pal.secondary },
-      { label: "GOAL", val: fmtKg(card?.goal_weight), color: pal.primary },
-      { label: "TODAY'S TARGET", val: fmtKg(card?.today_target?.target), color: pal.text },
-      { label: "1RM / EST. 1RM", val: fmtKg(latest1Rm), color: pal.amber },
+      { label: "CURRENT 1RM / e1RM", val: fmtKg(latest1Rm), color: pal.secondary },
+      { label: "GOAL 1RM", val: fmtKg(card?.goal_weight), color: pal.primary },
+      { label: "TODAY'S 1RM TARGET", val: fmtKg(card?.today_target?.target), color: pal.text },
+      { label: "TOP SET", val: topSetDisplay, color: pal.amber },
     ];
     spotlightTiles.forEach((t, idx) => {
       const col = idx % 2;
@@ -846,7 +869,7 @@ async function renderShareCardToCanvas(canvas, opts) {
       setLetterSpacing(ctx, 0);
       ctx.font = `800 ${isStory ? 56 : 40}px ${FONT_DISPLAY}`;
       ctx.fillStyle = t.color;
-      ctx.fillText(t.val, tx + 26, ty + (isStory ? 62 : 46));
+      ctx.fillText(fitText(ctx, t.val, tileW - 44), tx + 26, ty + (isStory ? 62 : 46));
     });
 
     y += tileH * 2 + tileGap + (isStory ? 34 : 20);
@@ -857,7 +880,7 @@ async function renderShareCardToCanvas(canvas, opts) {
       ctx.textBaseline = "top";
       ctx.font = `600 ${isStory ? 24 : 21}px ${FONT_SANS}`;
       ctx.fillStyle = pal.muted;
-      ctx.fillText(`Goal Progress (${fmtKg(card.start_weight)} → ${fmtKg(card.goal_weight)})`, pad, y);
+      ctx.fillText(`1RM Goal Progress (${fmtKg(card.start_weight)} → ${fmtKg(card.goal_weight)})`, pad, y);
       ctx.textAlign = "right";
       ctx.font = `800 ${isStory ? 28 : 24}px ${FONT_DISPLAY}`;
       ctx.fillStyle = pal.text;
@@ -874,11 +897,11 @@ async function renderShareCardToCanvas(canvas, opts) {
     ctx.textBaseline = "top";
     ctx.font = `700 ${isStory ? 26 : 22}px ${FONT_DISPLAY}`;
     ctx.fillStyle = pal.text;
-    ctx.fillText("Target Curve vs Logged Lifts", pad + 28, y + 22);
+    ctx.fillText("1RM Target vs e1RM & Working Wt", pad + 28, y + 22);
     ctx.textAlign = "right";
     ctx.font = `600 ${isStory ? 17 : 15}px ${FONT_MONO}`;
     ctx.fillStyle = pal.muted;
-    ctx.fillText("┄ TARGET   ● ACTUAL", W - pad - 28, y + 28);
+    ctx.fillText("┄ 1RM TARGET   ● e1RM   — WORKING", W - pad - 28, y + 28);
     drawCanvasChart(
       ctx,
       { x: pad + 18, y: y + (isStory ? 62 : 52), w: W - pad * 2 - 36, h: chartH - (isStory ? 78 : 62) },

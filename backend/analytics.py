@@ -11,10 +11,12 @@ from backend.plans import (
     compute_bodyweight_day_target,
     compute_exercise_day_target,
     compute_normalized_progress,
+    count_valid_sets,
     day_index,
     day_to_date_str,
     evaluate_bodyweight_against_target,
     evaluate_lift_against_target,
+    pick_top_set,
 )
 
 
@@ -506,6 +508,7 @@ def get_weekly_recap(
         best_log = None
         best_eval = None
         best_one_rm = None
+        best_working_weight = None
         if ex_week_logs:
             metric = t_cfg.get("target_metric", "one_rm") if t_cfg else "one_rm"
             metric_logs = [l for l in ex_week_logs if _metric_value_for_log(l, metric) is not None]
@@ -515,6 +518,9 @@ def get_weekly_recap(
                     key=lambda item: float(_metric_value_for_log(item, metric) or 0.0),
                 )
                 best_eval = _evaluate_log(block, best_log, t_cfg)
+            ww_vals = [float(l["working_weight"]) for l in ex_week_logs if l.get("working_weight") is not None]
+            if ww_vals:
+                best_working_weight = max(ww_vals)
             orm_vals = [
                 float(l["one_rm"] if l.get("one_rm") is not None else l["estimated_1rm"])
                 for l in ex_week_logs
@@ -531,7 +537,7 @@ def get_weekly_recap(
                 "sessions": len(ex_week_logs),
                 "week_target": week_target_info["target"] if week_target_info else None,
                 "prescription": week_target_info["prescription"] if week_target_info else None,
-                "best_working_weight": best_log["working_weight"] if best_log else None,
+                "best_working_weight": best_working_weight,
                 "best_one_rm": best_one_rm,
                 "status": (
                     best_eval["status"]
@@ -625,14 +631,23 @@ def get_block_charts(
                 if t_cfg and val is not None
                 else None
             )
+            top_set = pick_top_set(l.get("sets"))
+            set_count = count_valid_sets(l.get("sets"))
+            working_weight = (
+                l["working_weight"]
+                if l.get("working_weight") is not None
+                else (top_set["weight"] if top_set else None)
+            )
             actual_points.append(
                 {
                     "log_id": l["id"],
                     "day": d_idx,
                     "date": l["log_date"],
-                    "working_weight": l["working_weight"],
+                    "working_weight": working_weight,
                     "one_rm": l["one_rm"],
                     "estimated_1rm": l["estimated_1rm"],
+                    "top_set": top_set,
+                    "set_count": set_count,
                     "metric_value": val,
                     "target": ev["target"] if ev else None,
                     "delta": ev["delta"] if ev else None,

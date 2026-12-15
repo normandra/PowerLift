@@ -48,8 +48,16 @@ function attachPointTooltips(containerEl, points) {
       tooltip.hidden = false;
       const box = containerEl.getBoundingClientRect();
       const dotRect = dot.getBoundingClientRect();
-      const left = Math.min(box.width - 170, Math.max(8, dotRect.left - box.left - 70));
-      const top = Math.max(8, dotRect.top - box.top - 74);
+      const tipW = tooltip.offsetWidth || 160;
+      const tipH = tooltip.offsetHeight || 64;
+      const dotCenterX = dotRect.left - box.left + dotRect.width / 2;
+      const dotTop = dotRect.top - box.top;
+      const dotBottom = dotRect.bottom - box.top;
+      const left = Math.min(Math.max(8, box.width - tipW - 8), Math.max(8, dotCenterX - tipW / 2));
+      let top = dotTop - tipH - 10;
+      if (top < 6) {
+        top = Math.min(Math.max(6, box.height - tipH - 6), dotBottom + 10);
+      }
       tooltip.style.left = `${left}px`;
       tooltip.style.top = `${top}px`;
     };
@@ -63,12 +71,16 @@ function attachPointTooltips(containerEl, points) {
   containerEl.addEventListener("click", hide);
 }
 
-export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays, currentDay, show1Rm) {
+export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays, currentDay, showSecondary) {
   if (!containerEl) return;
   const targetSeries = exerciseChart?.target_series || [];
   const actuals = exerciseChart?.actual_points || [];
   const duration = Math.max(2, totalDays || 98);
-  const drawOneRmOverlay = Boolean(show1Rm) && exerciseChart?.target_metric !== "one_rm";
+  const showSec = Boolean(showSecondary);
+  const isOneRmTarget = exerciseChart?.target_metric === "one_rm";
+  const wwOf = (a) => a.working_weight ?? a.top_set?.weight ?? null;
+  const ormOf = (a) => a.one_rm ?? a.estimated_1rm ?? null;
+  const secValOf = (a) => (isOneRmTarget ? wwOf(a) : ormOf(a));
 
   if (!targetSeries.length && !actuals.length) {
     containerEl.innerHTML = `<div class="card-subtle muted small">No target curve or logs for this exercise yet.</div>`;
@@ -84,9 +96,9 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
   }
   for (const a of actuals) {
     if (a.metric_value !== null && a.metric_value !== undefined) allVals.push(a.metric_value);
-    if (drawOneRmOverlay) {
-      const orm = a.one_rm ?? a.estimated_1rm;
-      if (orm !== null && orm !== undefined) allVals.push(orm);
+    if (showSec) {
+      const sv = secValOf(a);
+      if (sv !== null && sv !== undefined) allVals.push(sv);
     }
   }
 
@@ -164,14 +176,14 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
       <path d="${dAttr}" fill="none" stroke="${escapeHtml(tc.secondary)}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
 
-  let oneRmLineHtml = "";
-  if (drawOneRmOverlay) {
-    const ormPts = actuals.filter((a) => (a.one_rm ?? a.estimated_1rm) != null);
-    if (ormPts.length > 1) {
-      const dAttr = ormPts
-        .map((a, i) => `${i === 0 ? "M" : "L"}${xOf(a.day).toFixed(1)},${yOf(a.one_rm ?? a.estimated_1rm).toFixed(1)}`)
+  let secSeriesLineHtml = "";
+  if (showSec) {
+    const secOverlayPts = actuals.filter((a) => secValOf(a) != null);
+    if (secOverlayPts.length > 1) {
+      const dAttr = secOverlayPts
+        .map((a, i) => `${i === 0 ? "M" : "L"}${xOf(a.day).toFixed(1)},${yOf(secValOf(a)).toFixed(1)}`)
         .join(" ");
-      oneRmLineHtml = `<path d="${dAttr}" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>`;
+      secSeriesLineHtml = `<path d="${dAttr}" fill="none" stroke="#FBBF24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>`;
     }
   }
 
@@ -180,37 +192,65 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
   const lastValidDay = validActuals.length ? validActuals[validActuals.length - 1] : null;
   for (const a of actuals) {
     const cx = xOf(a.day);
-    const orm = a.one_rm ?? a.estimated_1rm;
-    if (a.metric_value !== null && a.metric_value !== undefined) {
+    const orm = ormOf(a);
+    const ww = wwOf(a);
+    const hasPrimary = a.metric_value !== null && a.metric_value !== undefined;
+    const sv = showSec ? secValOf(a) : null;
+    const hasSecondary = sv !== null && sv !== undefined;
+    if (!hasPrimary && !hasSecondary) continue;
+
+    const idx = tooltipPts.length;
+    const parts = [`<div><strong>Day ${a.day}</strong> <span class="muted">(${escapeHtml(a.date)})</span></div>`];
+    let showedTarget = false;
+    if (orm != null) {
+      const targetPart =
+        isOneRmTarget && a.target != null
+          ? ` <span class="muted">(${escapeHtml(fmtDelta(a.delta))} vs ${escapeHtml(fmtKg(a.target))})</span>`
+          : "";
+      if (targetPart) showedTarget = true;
+      parts.push(
+        `<div>${a.one_rm != null ? "1RM" : "Est. 1RM"}: <strong>${escapeHtml(fmtKg(orm))}</strong>${targetPart}</div>`
+      );
+    }
+    if (a.top_set) {
+      const targetPart =
+        !isOneRmTarget && a.target != null
+          ? ` <span class="muted">(${escapeHtml(fmtDelta(a.delta))} vs ${escapeHtml(fmtKg(a.target))})</span>`
+          : "";
+      if (targetPart) showedTarget = true;
+      const rpeStr = a.top_set.rpe != null ? ` @ RPE ${escapeHtml(a.top_set.rpe)}` : "";
+      const setsStr = a.set_count > 1 ? ` <span class="muted">· ${a.set_count} sets</span>` : "";
+      parts.push(
+        `<div>Top set: <strong>${escapeHtml(fmtKg(a.top_set.weight))} × ${escapeHtml(a.top_set.reps)}${rpeStr}</strong>${setsStr}${targetPart}</div>`
+      );
+    } else if (ww != null) {
+      const targetPart =
+        !isOneRmTarget && a.target != null
+          ? ` <span class="muted">(${escapeHtml(fmtDelta(a.delta))} vs ${escapeHtml(fmtKg(a.target))})</span>`
+          : "";
+      if (targetPart) showedTarget = true;
+      parts.push(`<div>Working wt: <strong>${escapeHtml(fmtKg(ww))}</strong>${targetPart}</div>`);
+    }
+    if (!showedTarget && a.target != null) {
+      parts.push(`<div>${isOneRmTarget ? "1RM Target" : "Target"}: ${escapeHtml(fmtKg(a.target))}</div>`);
+    }
+    tooltipPts.push({ html: parts.join("") });
+
+    if (hasPrimary) {
       const cy = yOf(a.metric_value);
       const col = a.hit === null || a.hit === undefined ? tc.secondary : a.hit ? "#34D399" : tc.primary;
-      const idx = tooltipPts.length;
-      tooltipPts.push({
-        html: `
-          <div><strong>Day ${a.day}</strong> <span class="muted">(${escapeHtml(a.date)})</span></div>
-          <div>Logged: <strong>${escapeHtml(fmtKg(a.metric_value))}</strong></div>
-          ${a.target !== null && a.target !== undefined ? `<div>Target: ${escapeHtml(fmtKg(a.target))} (${escapeHtml(fmtDelta(a.delta))})</div>` : ""}
-          ${orm != null ? `<div>1RM / Est: ${escapeHtml(fmtKg(orm))}</div>` : ""}
-        `,
-      });
       if (a === lastValidDay) {
         dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10" fill="${escapeHtml(col)}" opacity="0.2" pointer-events="none"/>`;
       }
       dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5.5" fill="${escapeHtml(col)}" stroke="${escapeHtml(tc.bg)}" stroke-width="2" data-pt-idx="${idx}" style="cursor:pointer"/>`;
-      if (drawOneRmOverlay && orm != null) {
-        const oy = yOf(orm);
-        dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${oy.toFixed(1)}" r="3.5" fill="#FBBF24" opacity="0.9"/>`;
+      if (hasSecondary) {
+        const sy = yOf(sv);
+        const overlap = Math.abs(sy - cy) < 2;
+        dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${overlap ? "2.8" : "4.2"}" fill="#FBBF24" stroke="${escapeHtml(tc.bg)}" stroke-width="1.5" data-pt-idx="${idx}" style="cursor:pointer"/>`;
       }
-    } else if (drawOneRmOverlay && orm != null) {
-      const idx = tooltipPts.length;
-      tooltipPts.push({
-        html: `
-          <div><strong>Day ${a.day}</strong> <span class="muted">(${escapeHtml(a.date)})</span></div>
-          <div>1RM / Est: <strong>${escapeHtml(fmtKg(orm))}</strong></div>
-        `,
-      });
-      const oy = yOf(orm);
-      dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${oy.toFixed(1)}" r="4.5" fill="#FBBF24" stroke="${escapeHtml(tc.bg)}" stroke-width="1.5" data-pt-idx="${idx}" style="cursor:pointer"/>`;
+    } else if (hasSecondary) {
+      const sy = yOf(sv);
+      dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.5" fill="#FBBF24" stroke="${escapeHtml(tc.bg)}" stroke-width="1.5" data-pt-idx="${idx}" style="cursor:pointer"/>`;
     }
   }
 
@@ -222,7 +262,7 @@ export function renderTargetVsActualChart(containerEl, exerciseChart, totalDays,
         ${secPathHtml}
         ${targetPathHtml}
         ${actualLineHtml}
-        ${oneRmLineHtml}
+        ${secSeriesLineHtml}
         ${dotsHtml}
       </svg>
       <div class="chart-tooltip" hidden></div>
