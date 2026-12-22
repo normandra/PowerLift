@@ -111,12 +111,14 @@ export function renderPartnerView(containerEl, actions) {
           ? pc.latest_metric_log.one_rm ?? pc.latest_metric_log.estimated_1rm
           : pc.latest_metric_log.working_weight
         : null;
+      const pShown = pc.best_value ?? pLatest;
       const myPct = mine ? Math.max(0, Math.min(100, Number(mine.pct_to_goal || 0))) : null;
       const myLatest = mine?.latest_metric_log
         ? mine.target_metric === "one_rm"
           ? mine.latest_metric_log.one_rm ?? mine.latest_metric_log.estimated_1rm
           : mine.latest_metric_log.working_weight
         : null;
+      const myShown = mine ? mine.best_value ?? myLatest : null;
 
       return `
         <div class="card-subtle partner-compare-card">
@@ -125,13 +127,19 @@ export function renderPartnerView(containerEl, actions) {
               ${companionArtHtml(pc.slug || pc.name, "sm", pComp)}
               <strong>${escapeHtml(pc.name)}</strong>
             </div>
-            ${pc.latest_eval ? statusBadge(pc.latest_eval.status, pc.latest_eval.delta) : ""}
+            ${
+              pc.goal_reached
+                ? `<span class="badge badge-hit">🏆 Goal Done</span>`
+                : pc.latest_eval
+                ? statusBadge(pc.latest_eval.status, pc.latest_eval.delta)
+                : ""
+            }
           </div>
 
           <div class="partner-compare-row">
             <div class="row-between small">
-              <span>${escapeHtml(profile.display_name || "Partner")}: <strong class="num">${escapeHtml(fmtKg(pLatest))}</strong></span>
-              <span class="num muted">${pc.has_target ? `${pc.pct_to_goal}% to ${fmtKg(pc.goal_weight)}` : "No target"}</span>
+              <span>${escapeHtml(profile.display_name || "Partner")}: <strong class="num">${escapeHtml(fmtKg(pShown))}</strong></span>
+              <span class="num muted">${pc.has_target ? `${pc.goal_reached ? "✓ Done · " : ""}${pc.pct_to_goal}% to ${fmtKg(pc.goal_weight)}` : "No target"}</span>
             </div>
             <div class="progress-track"><div class="progress-fill" style="width:${pPct}%;"></div></div>
           </div>
@@ -141,8 +149,8 @@ export function renderPartnerView(containerEl, actions) {
               ? `
                 <div class="partner-compare-row">
                   <div class="row-between small muted">
-                    <span>You: <strong style="color:var(--text);" class="num">${escapeHtml(fmtKg(myLatest))}</strong></span>
-                    <span class="num">${mine.has_target ? `${mine.pct_to_goal}% to ${fmtKg(mine.goal_weight)}` : "No target"}</span>
+                    <span>You: <strong style="color:var(--text);" class="num">${escapeHtml(fmtKg(myShown))}</strong></span>
+                    <span class="num">${mine.has_target ? `${mine.goal_reached ? "✓ Done · " : ""}${mine.pct_to_goal}% to ${fmtKg(mine.goal_weight)}` : "No target"}</span>
                   </div>
                   <div class="progress-track"><div class="progress-fill compare-mine-fill" style="width:${myPct}%;"></div></div>
                 </div>

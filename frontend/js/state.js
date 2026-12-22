@@ -31,6 +31,7 @@ export const state = {
   companion: VALID_COMPANION_IDS.has(initialCompanion) ? initialCompanion : "cat",
   selectedWeek: null,
   selectedChartSlug: null,
+  chartViewMode: "chart",
   showOneRmOverlay: true,
   planPresets: [],
   cloud: {

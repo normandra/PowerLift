@@ -254,6 +254,46 @@ function checkIsPr(store, blockId, exId, logDate, workingWeight, oneRm, est1rm, 
   return 0;
 }
 
+function recomputeExercisePrFlags(store, blockId, exId) {
+  const exLogs = store.workout_logs
+    .filter((l) => String(l.block_id) === String(blockId) && String(l.block_exercise_id) === String(exId))
+    .map(withEffectiveE1rm)
+    .sort((a, b) => {
+      if (a.log_date !== b.log_date) return a.log_date.localeCompare(b.log_date);
+      const ca = String(a.created_at || "");
+      const cb = String(b.created_at || "");
+      if (ca !== cb) return ca.localeCompare(cb);
+      return String(a.id || "").localeCompare(String(b.id || ""));
+    });
+
+  let bestWw = null;
+  let best1rm = null;
+  const now = nowIso();
+  const byId = new Map(store.workout_logs.map((l) => [String(l.id), l]));
+
+  exLogs.forEach((l, idx) => {
+    const ww = l.working_weight !== null && l.working_weight !== undefined ? Number(l.working_weight) : null;
+    const rawOrm = l.one_rm ?? l.estimated_1rm;
+    const cur1rm = rawOrm !== null && rawOrm !== undefined ? Number(rawOrm) : null;
+    let isPr = 0;
+    if (idx > 0) {
+      if (
+        (ww !== null && bestWw !== null && ww > bestWw) ||
+        (cur1rm !== null && best1rm !== null && cur1rm > best1rm)
+      ) {
+        isPr = 1;
+      }
+    }
+    if (ww !== null) bestWw = bestWw === null ? ww : Math.max(bestWw, ww);
+    if (cur1rm !== null) best1rm = best1rm === null ? cur1rm : Math.max(best1rm, cur1rm);
+    const target = byId.get(String(l.id));
+    if (target && Number(Boolean(target.is_pr)) !== isPr) {
+      target.is_pr = isPr;
+      target.updated_at = now;
+    }
+  });
+}
+
 function seedSampleBlock(store) {
   const now = nowIso();
   const today = todayIso();
@@ -456,6 +496,7 @@ export const localStore = {
   async resetLocalData() {
     localStorage.removeItem(STORE_KEY);
     localStorage.removeItem("pairlift_block_id");
+    localStorage.removeItem("pairlift_log_drafts_v1");
     return { ok: true };
   },
 
@@ -802,14 +843,57 @@ export const localStore = {
       updated_at: now,
     };
     store.workout_logs.push(log);
+    recomputeExercisePrFlags(store, block.id, ex.id);
     saveStore(store);
     notifyMutation({ type: "upsert", table: "workout_logs", id: log.id });
     return { ...log, exercise_name: ex.name };
   },
 
+  async updateWorkout(logId, payload) {
+    const store = loadStore();
+    const log = store.workout_logs.find((l) => String(l.id) === String(logId));
+    if (!log) throw new Error("Workout log not found");
+
+    const sets = payload.sets !== undefined ? (payload.sets || []) : (log.sets || []);
+    const summary = computeSetsSummary(sets);
+    const workingWeight =
+      "working_weight" in payload
+        ? payload.working_weight !== null && payload.working_weight !== undefined
+          ? Number(payload.working_weight)
+          : summary.topWeight
+        : log.working_weight ?? summary.topWeight;
+    const oneRm =
+      "one_rm" in payload
+        ? payload.one_rm !== null && payload.one_rm !== undefined
+          ? Number(payload.one_rm)
+          : null
+        : log.one_rm;
+
+    if (workingWeight === null && oneRm === null && !sets.length) {
+      throw new Error("Provide working weight, 1RM, or at least one set");
+    }
+
+    if (payload.log_date) log.log_date = payload.log_date;
+    log.working_weight = workingWeight;
+    log.one_rm = oneRm;
+    log.sets = sets;
+    log.estimated_1rm = summary.best1rm;
+    log.total_volume = summary.totalVolume;
+    if (payload.notes !== undefined) log.notes = String(payload.notes || "").trim();
+    log.updated_at = nowIso();
+
+    recomputeExercisePrFlags(store, log.block_id, log.block_exercise_id);
+    saveStore(store);
+    notifyMutation({ type: "upsert", table: "workout_logs", id: log.id });
+    const ex = store.block_exercises.find((e) => String(e.id) === String(log.block_exercise_id));
+    return { ...log, exercise_name: ex ? ex.name : "Lift" };
+  },
+
   async deleteWorkout(logId) {
     const store = loadStore();
+    const target = store.workout_logs.find((l) => String(l.id) === String(logId));
     store.workout_logs = store.workout_logs.filter((l) => String(l.id) !== String(logId));
+    if (target) recomputeExercisePrFlags(store, target.block_id, target.block_exercise_id);
     saveStore(store);
     notifyMutation({ type: "delete", table: "workout_logs", id: String(logId) });
     return { ok: true, id: logId };
@@ -1089,6 +1173,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
     let latestEval = null;
     let todayEval = null;
     let pctToGoal = 0;
+    let goalReached = false;
     let startW = null;
     let goalW = null;
     let bestVal = null;
@@ -1106,11 +1191,14 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
         tCfg.config
       );
       const vals = exLogs.map((l) => metricValueForLog(l, targetMetric)).filter((v) => v !== null);
-      if (vals.length) bestVal = Math.max(...vals);
+      if (vals.length) {
+        bestVal = Math.max(...vals);
+        pctToGoal = computeNormalizedProgress(bestVal, startW, goalW);
+        goalReached = Boolean(goalW >= startW ? bestVal >= goalW : bestVal <= goalW);
+        pcts.push(pctToGoal);
+      }
       if (latestMetricLog) {
         latestEval = evaluateLog(block, latestMetricLog, tCfg);
-        pctToGoal = computeNormalizedProgress(metricValueForLog(latestMetricLog, targetMetric), startW, goalW);
-        pcts.push(pctToGoal);
       }
       if (todayLog) todayEval = evaluateLog(block, todayLog, tCfg);
     } else if (exLogs.length) {
@@ -1138,6 +1226,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
       latest_1rm_is_estimated: latest1rmIsEstimated,
       latest_eval: latestEval,
       best_value: bestVal,
+      goal_reached: goalReached,
       logged_this_week: weekLogs.length > 0,
       pct_to_goal: pctToGoal,
     };
@@ -1282,6 +1371,8 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
         estimated_1rm: l.estimated_1rm,
         top_set: topSet,
         set_count: setCount,
+        sets: Array.isArray(l.sets) ? l.sets : [],
+        notes: String(l.notes || ""),
         metric_value: val,
         target: ev ? ev.target : null,
         delta: ev ? ev.delta : null,
@@ -1333,9 +1424,11 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
       ).on_track;
     }
     return {
+      log_id: b.id,
       day: dIdx,
       date: b.log_date,
       weight: b.weight,
+      notes: String(b.notes || ""),
       target: tVal,
       delta: tVal !== null ? Math.round((Number(b.weight) - tVal) * 100) / 100 : null,
       on_track: onTrack,

@@ -65,6 +65,8 @@ const remoteApi = {
     request(`/api/blocks/${blockId}/plan-preview`, { method: "POST", body: payload }),
   logWorkout: (blockId, payload) =>
     request(`/api/blocks/${blockId}/logs`, { method: "POST", body: payload }),
+  updateWorkout: (logId, payload) =>
+    request(`/api/logs/${logId}`, { method: "PATCH", body: payload }),
   deleteWorkout: (logId) => request(`/api/logs/${logId}`, { method: "DELETE" }),
   logBodyweight: (blockId, payload) =>
     request(`/api/blocks/${blockId}/bodyweight`, { method: "POST", body: payload }),

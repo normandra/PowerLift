@@ -248,6 +248,7 @@ def get_block_dashboard(
         latest_eval = None
         today_eval = None
         pct_to_goal = 0.0
+        goal_reached = False
         start_w = None
         goal_w = None
         best_val = None
@@ -267,11 +268,11 @@ def get_block_dashboard(
             vals = [v for v in (_metric_value_for_log(l, target_metric) for l in ex_logs) if v is not None]
             if vals:
                 best_val = max(vals)
+                pct_to_goal = compute_normalized_progress(best_val, start_w, goal_w)
+                goal_reached = bool(best_val >= goal_w if goal_w >= start_w else best_val <= goal_w)
+                pcts.append(pct_to_goal)
             if latest_metric_log:
                 latest_eval = _evaluate_log(block, latest_metric_log, t_cfg)
-                cur_val = _metric_value_for_log(latest_metric_log, target_metric)
-                pct_to_goal = compute_normalized_progress(cur_val, start_w, goal_w)
-                pcts.append(pct_to_goal)
             if today_log:
                 today_eval = _evaluate_log(block, today_log, t_cfg)
         elif ex_logs:
@@ -300,6 +301,7 @@ def get_block_dashboard(
                 "latest_1rm_is_estimated": latest_1rm_is_estimated,
                 "latest_eval": latest_eval,
                 "best_value": best_val,
+                "goal_reached": goal_reached,
                 "logged_this_week": len(week_logs) > 0,
                 "pct_to_goal": pct_to_goal,
             }
@@ -648,6 +650,8 @@ def get_block_charts(
                     "estimated_1rm": l["estimated_1rm"],
                     "top_set": top_set,
                     "set_count": set_count,
+                    "sets": l.get("sets") or [],
+                    "notes": l.get("notes") or "",
                     "metric_value": val,
                     "target": ev["target"] if ev else None,
                     "delta": ev["delta"] if ev else None,
@@ -715,9 +719,11 @@ def get_block_charts(
             )["on_track"]
         bw_actual_points.append(
             {
+                "log_id": b["id"],
                 "day": d_idx,
                 "date": b["log_date"],
                 "weight": b["weight"],
+                "notes": b.get("notes") or "",
                 "target": t_val,
                 "delta": round(float(b["weight"]) - t_val, 2) if t_val is not None else None,
                 "on_track": on_track,

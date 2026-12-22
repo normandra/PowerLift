@@ -85,6 +85,45 @@ def _check_is_pr(
     return 0
 
 
+def _recompute_exercise_pr_flags(
+    conn: sqlite3.Connection,
+    block_id: int,
+    user_id: int,
+    block_exercise_id: int,
+) -> None:
+    rows = conn.execute(
+        """
+        SELECT id, working_weight, one_rm, estimated_1rm, is_pr
+        FROM workout_logs
+        WHERE block_id = ? AND user_id = ? AND block_exercise_id = ?
+        ORDER BY log_date ASC, id ASC
+        """,
+        (block_id, user_id, block_exercise_id),
+    ).fetchall()
+    best_ww: Optional[float] = None
+    best_1rm: Optional[float] = None
+    for idx, r in enumerate(rows):
+        ww = float(r["working_weight"]) if r["working_weight"] is not None else None
+        cur_1rm = (
+            float(r["one_rm"])
+            if r["one_rm"] is not None
+            else (float(r["estimated_1rm"]) if r["estimated_1rm"] is not None else None)
+        )
+        if idx == 0:
+            is_pr = 0
+        else:
+            is_pr = 1 if (
+                (ww is not None and best_ww is not None and ww > best_ww)
+                or (cur_1rm is not None and best_1rm is not None and cur_1rm > best_1rm)
+            ) else 0
+        if ww is not None:
+            best_ww = ww if best_ww is None else max(best_ww, ww)
+        if cur_1rm is not None:
+            best_1rm = cur_1rm if best_1rm is None else max(best_1rm, cur_1rm)
+        if int(r["is_pr"] or 0) != is_pr:
+            conn.execute("UPDATE workout_logs SET is_pr = ? WHERE id = ?", (is_pr, r["id"]))
+
+
 @router.post("/blocks/{block_id}/logs", status_code=201)
 def create_workout_log(
     block_id: int,
@@ -167,26 +206,20 @@ def update_workout_log(
         else:
             sets_dicts = json.loads(existing["sets_json"] or "[]")
 
-        ww = payload.working_weight if payload.working_weight is not None else existing["working_weight"]
-        one_rm = payload.one_rm if payload.one_rm is not None else existing["one_rm"]
-        metrics = _resolve_log_metrics(ww, one_rm, sets_dicts)
-        is_pr = _check_is_pr(
-            conn,
-            existing["block_id"],
-            current_user["id"],
-            existing["block_exercise_id"],
-            log_date,
-            metrics["working_weight"],
-            metrics["one_rm"],
-            metrics["estimated_1rm"],
-            exclude_log_id=log_id,
+        fields_set = payload.model_fields_set
+        ww = (
+            payload.working_weight
+            if "working_weight" in fields_set
+            else existing["working_weight"]
         )
+        one_rm = payload.one_rm if "one_rm" in fields_set else existing["one_rm"]
+        metrics = _resolve_log_metrics(ww, one_rm, sets_dicts)
 
         conn.execute(
             """
             UPDATE workout_logs
             SET log_date = ?, working_weight = ?, one_rm = ?, estimated_1rm = ?,
-                sets_json = ?, total_volume = ?, is_pr = ?, notes = ?
+                sets_json = ?, total_volume = ?, notes = ?
             WHERE id = ?
             """,
             (
@@ -196,10 +229,12 @@ def update_workout_log(
                 metrics["estimated_1rm"],
                 metrics["sets_json"],
                 metrics["total_volume"],
-                is_pr,
                 notes,
                 log_id,
             ),
+        )
+        _recompute_exercise_pr_flags(
+            conn, existing["block_id"], current_user["id"], existing["block_exercise_id"]
         )
         row = conn.execute("SELECT * FROM workout_logs WHERE id = ?", (log_id,)).fetchone()
         out = dict(row)
@@ -219,6 +254,9 @@ def delete_workout_log(
         if existing["user_id"] != current_user["id"]:
             raise HTTPException(status_code=403, detail="You can only delete your own logs")
         conn.execute("DELETE FROM workout_logs WHERE id = ?", (log_id,))
+        _recompute_exercise_pr_flags(
+            conn, existing["block_id"], current_user["id"], existing["block_exercise_id"]
+        )
     return {"ok": True, "id": log_id}
 
 

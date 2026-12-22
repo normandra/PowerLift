@@ -18,14 +18,124 @@ import {
 } from "./state.js";
 import { computeSetsSummary, countValidSets, pickTopSet, suggestedWorkingWeight } from "./plansEngine.js";
 
-export function closeModal() {
-  const root = document.getElementById("modal-root");
-  if (root) root.innerHTML = "";
+const LOG_DRAFTS_KEY = "pairlift_log_drafts_v1";
+
+let activeModalOnClose = null;
+let activeEscHandler = null;
+
+function draftKey(blockId, exId) {
+  return `${String(blockId)}::${String(exId)}`;
 }
 
-export function mountModal(innerHtml, onMount) {
+function loadAllDrafts() {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(LOG_DRAFTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAllDrafts(map) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (!Object.keys(map).length) {
+      localStorage.removeItem(LOG_DRAFTS_KEY);
+    } else {
+      localStorage.setItem(LOG_DRAFTS_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function emitDraftChanged() {
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("pairlift:draft-changed"));
+    }
+  } catch {
+    // ignore in non-browser environments
+  }
+}
+
+export function getLogDraft(blockId, exId) {
+  if (!blockId || !exId) return null;
+  const all = loadAllDrafts();
+  return all[draftKey(blockId, exId)] || null;
+}
+
+export function saveLogDraft(blockId, exId, draftObj) {
+  if (!blockId || !exId || !draftObj) return null;
+  const all = loadAllDrafts();
+  const entry = {
+    ...draftObj,
+    block_id: String(blockId),
+    block_exercise_id: String(exId),
+    updated_at: new Date().toISOString(),
+  };
+  all[draftKey(blockId, exId)] = entry;
+  saveAllDrafts(all);
+  emitDraftChanged();
+  return entry;
+}
+
+export function clearLogDraft(blockId, exId) {
+  if (!blockId || !exId) return;
+  const all = loadAllDrafts();
+  const k = draftKey(blockId, exId);
+  if (k in all) {
+    delete all[k];
+    saveAllDrafts(all);
+    emitDraftChanged();
+  }
+}
+
+export function listBlockLogDrafts(blockId) {
+  if (!blockId) return [];
+  const prefix = `${String(blockId)}::`;
+  const all = loadAllDrafts();
+  return Object.entries(all)
+    .filter(([k, v]) => k.startsWith(prefix) && v && typeof v === "object")
+    .map(([, v]) => v)
+    .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+}
+
+export function clearAllLogDrafts() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(LOG_DRAFTS_KEY);
+    }
+    emitDraftChanged();
+  } catch {
+    // ignore
+  }
+}
+
+function cleanupModalListeners() {
+  if (activeEscHandler && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+    document.removeEventListener("keydown", activeEscHandler);
+  }
+  activeEscHandler = null;
+}
+
+export function closeModal({ skipOnClose = false } = {}) {
+  const onClose = skipOnClose ? null : activeModalOnClose;
+  activeModalOnClose = null;
+  cleanupModalListeners();
+  const root = document.getElementById("modal-root");
+  if (root) root.innerHTML = "";
+  if (typeof onClose === "function") onClose();
+}
+
+export function mountModal(innerHtml, onMount, { onClose = null } = {}) {
   const root = document.getElementById("modal-root");
   if (!root) return;
+  activeModalOnClose = null;
+  cleanupModalListeners();
   root.innerHTML = `
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-sheet" role="dialog" aria-modal="true">
@@ -33,12 +143,19 @@ export function mountModal(innerHtml, onMount) {
       </div>
     </div>
   `;
+  activeModalOnClose = typeof onClose === "function" ? onClose : null;
   const backdrop = document.getElementById("modal-backdrop");
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) closeModal();
   });
   const closeBtn = root.querySelector("[data-close-modal]");
-  if (closeBtn) closeBtn.addEventListener("click", closeModal);
+  if (closeBtn) closeBtn.addEventListener("click", () => closeModal());
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    activeEscHandler = (e) => {
+      if (e.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", activeEscHandler);
+  }
   if (onMount) onMount(root);
 }
 
@@ -57,7 +174,11 @@ function computeClientDayTarget(card, dateStr) {
   return card.today_target.target;
 }
 
-export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null, preset = null) {
+export function openEditWorkoutModal(exId, logEntry, onSaved = null) {
+  return openLogWorkoutModal(exId, onSaved, { editLog: logEntry });
+}
+
+export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null, optionsOrPreset = null) {
   const dash = state.cache.dashboard;
   const block = state.activeBlockDetail?.block || dash?.block;
   const cards = dash?.today_cards || [];
@@ -66,38 +187,81 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
     name: c.name,
     default_increment: c.default_increment || 2.5,
   }));
-  const exercises = allExercises.filter((e) => e.is_tracked !== false);
+  const trackedExercises = allExercises.filter((e) => e.is_tracked !== false);
 
   if (!block || !allExercises.length) {
     showToast("Create or select a training block first.", true);
     return;
   }
-  if (!exercises.length) {
+
+  const isOptsObj =
+    optionsOrPreset &&
+    typeof optionsOrPreset === "object" &&
+    ("preset" in optionsOrPreset || "editLog" in optionsOrPreset);
+  const editLog = isOptsObj ? optionsOrPreset.editLog || null : null;
+  const preset = isOptsObj ? optionsOrPreset.preset || null : optionsOrPreset;
+  const isEditMode = Boolean(editLog);
+  const exercises = isEditMode ? allExercises : trackedExercises;
+
+  if (!isEditMode && !exercises.length) {
     showToast("All lifts are paused — enable tracking in Setup.", true);
     return;
   }
 
-  const initialExId = preselectedExerciseId || exercises[0].id;
-  const hasPreset = Boolean(preset && Number(preset.weight) > 0 && Number(preset.reps) > 0);
-  let setsExpanded = true;
-  let setRows = hasPreset
+  const trackedIdSet = new Set(exercises.map((e) => String(e.id)));
+  let initialExId = preselectedExerciseId || exercises[0].id;
+  if (!isEditMode && !preselectedExerciseId) {
+    const drafts = listBlockLogDrafts(block.id);
+    const recentDraft = drafts.find((d) => trackedIdSet.has(String(d.block_exercise_id)));
+    if (recentDraft) initialExId = recentDraft.block_exercise_id;
+  }
+
+  const hasPreset = !isEditMode && Boolean(preset && Number(preset.weight) > 0 && Number(preset.reps) > 0);
+  const editSetsRaw = isEditMode && Array.isArray(editLog.sets) ? editLog.sets : [];
+  let setsExpanded = isEditMode ? editSetsRaw.length > 0 : true;
+  let setRows = isEditMode
+    ? editSetsRaw.length > 0
+      ? editSetsRaw.map((s) => ({
+          weight: s.weight != null ? String(s.weight) : "",
+          reps: s.reps != null ? String(s.reps) : "5",
+          rpe: s.rpe != null ? String(s.rpe) : "",
+        }))
+      : [{ weight: "", reps: 5, rpe: "" }]
+    : hasPreset
     ? [{ weight: String(preset.weight), reps: Number(preset.reps), rpe: "" }]
     : [{ weight: "", reps: 5, rpe: "" }];
 
   const getCard = (exId) => cards.find((c) => String(c.block_exercise_id) === String(exId));
+  let currentExId = String(initialExId);
+  let draftRestoredOnOpen = false;
+  let suppressDraftClose = false;
+  let persistDraftFn = null;
+
+  const initDate = isEditMode ? String(editLog.date || editLog.log_date || todayIso()).slice(0, 10) : todayIso();
+  const initNotes = isEditMode ? String(editLog.notes || "") : "";
+  const initOneRm = isEditMode && editLog.one_rm != null ? String(editLog.one_rm) : "";
 
   mountModal(
     `
       <div class="row-between">
-        <h3 style="margin:0;font-size:18px;">Log Workout</h3>
+        <h3 style="margin:0;font-size:18px;">${isEditMode ? "Edit Workout" : "Log Workout"}</h3>
         <button class="btn-ghost btn-sm" data-close-modal aria-label="Close">✕</button>
       </div>
+
+      ${
+        isEditMode
+          ? ""
+          : `<div id="lw-draft-banner" class="draft-banner" hidden>
+              <span class="small">Draft restored</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="lw-discard-draft">Discard</button>
+            </div>`
+      }
 
       <form id="log-workout-form" style="display:flex;flex-direction:column;gap:12px;">
         <div class="grid-2">
           <div class="form-field">
             <label for="lw-ex">Exercise</label>
-            <select id="lw-ex">
+            <select id="lw-ex" ${isEditMode ? "disabled" : ""}>
               ${exercises
                 .map(
                   (ex) =>
@@ -108,7 +272,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
           </div>
           <div class="form-field">
             <label for="lw-date">Date</label>
-            <input id="lw-date" type="date" value="${escapeHtml(todayIso())}" required />
+            <input id="lw-date" type="date" value="${escapeHtml(initDate)}" required />
           </div>
         </div>
 
@@ -122,17 +286,17 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
           </div>
           <div class="form-field">
             <label for="lw-1rm">Actual 1RM (kg, optional)</label>
-            <input id="lw-1rm" type="number" step="0.25" min="0" placeholder="Optional" />
+            <input id="lw-1rm" type="number" step="0.25" min="0" placeholder="Optional" value="${escapeHtml(initOneRm)}" />
           </div>
         </div>
 
         <div>
           <button type="button" id="lw-toggle-sets" class="btn btn-secondary btn-sm">
-            − Hide Sets × Reps × RPE
+            ${setsExpanded ? "− Hide Sets × Reps × RPE" : "+ Expand Sets × Reps × RPE (auto e1RM)"}
           </button>
         </div>
 
-        <div id="lw-sets-panel" class="card-subtle" style="display:flex;flex-direction:column;gap:8px;">
+        <div id="lw-sets-panel" ${setsExpanded ? "" : "hidden"} class="card-subtle" style="display:${setsExpanded ? "flex" : "none"};flex-direction:column;gap:8px;">
           <div class="row-between">
             <span class="small muted">Sets × Reps × RPE</span>
             <button type="button" id="lw-add-set" class="btn btn-mint btn-sm">+ Add Set</button>
@@ -148,13 +312,18 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
         <div class="form-field">
           <label for="lw-notes">Notes (optional)</label>
-          <input id="lw-notes" type="text" placeholder="How did it feel? Bar speed, cues..." maxlength="300" />
+          <input id="lw-notes" type="text" placeholder="How did it feel? Bar speed, cues..." maxlength="300" value="${escapeHtml(initNotes)}" />
         </div>
 
-        <button type="submit" class="btn btn-primary btn-block" id="lw-submit">Save Workout</button>
+        <button type="submit" class="btn btn-primary btn-block" id="lw-submit">${isEditMode ? "Save Changes" : "Save Workout"}</button>
+        ${
+          isEditMode
+            ? `<button type="button" class="btn btn-ghost btn-sm" id="lw-delete-entry" style="align-self:center;color:var(--crimson);">Delete Entry</button>`
+            : ""
+        }
       </form>
       ${
-        (dash?.recent_logs?.length || 0) > 0
+        !isEditMode && (dash?.recent_logs?.length || 0) > 0
           ? `<button type="button" class="btn btn-ghost btn-sm" id="lw-manage-logs" style="align-self:center;color:var(--text-muted);">Manage past logs…</button>`
           : ""
       }
@@ -164,6 +333,9 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
       const dateIn = root.querySelector("#lw-date");
       const wwIn = root.querySelector("#lw-weight");
       const oneRmIn = root.querySelector("#lw-1rm");
+      const notesIn = root.querySelector("#lw-notes");
+      const draftBanner = root.querySelector("#lw-draft-banner");
+      const discardBtn = root.querySelector("#lw-discard-draft");
       const banner = root.querySelector("#lw-target-banner");
       const quickBtns = root.querySelector("#lw-quick-btns");
       const toggleSetsBtn = root.querySelector("#lw-toggle-sets");
@@ -173,6 +345,73 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
       const addSetBtn = root.querySelector("#lw-add-set");
       const evalEl = root.querySelector("#lw-eval-preview");
       let manualWorkingWeight = false;
+
+      const hasMeaningfulDraft = () => {
+        if (wwIn.value !== "" || oneRmIn.value !== "" || notesIn.value.trim() !== "") return true;
+        if (setRows.length > 1) return true;
+        return setRows.some((r) => String(r.weight ?? "") !== "" || String(r.rpe ?? "") !== "");
+      };
+
+      const syncSetsPanelVisibility = () => {
+        setsPanel.hidden = !setsExpanded;
+        setsPanel.style.display = setsExpanded ? "flex" : "none";
+        toggleSetsBtn.textContent = setsExpanded
+          ? "− Hide Sets × Reps × RPE"
+          : "+ Expand Sets × Reps × RPE (auto e1RM)";
+      };
+
+      const persistDraft = (exId = currentExId) => {
+        if (isEditMode || suppressDraftClose) return false;
+        if (hasMeaningfulDraft()) {
+          saveLogDraft(block.id, exId, {
+            log_date: dateIn.value || todayIso(),
+            working_weight: wwIn.value,
+            one_rm: oneRmIn.value,
+            notes: notesIn.value,
+            setsExpanded,
+            sets: setRows.map((r) => ({ weight: r.weight, reps: r.reps, rpe: r.rpe })),
+          });
+          return true;
+        }
+        clearLogDraft(block.id, exId);
+        return false;
+      };
+      persistDraftFn = persistDraft;
+
+      const setDraftBannerVisible = (visible) => {
+        if (draftBanner) draftBanner.hidden = !visible;
+      };
+
+      const applyDraft = (draft) => {
+        dateIn.value = draft.log_date || todayIso();
+        wwIn.value = draft.working_weight != null ? String(draft.working_weight) : "";
+        oneRmIn.value = draft.one_rm != null ? String(draft.one_rm) : "";
+        notesIn.value = draft.notes != null ? String(draft.notes) : "";
+        setsExpanded = draft.setsExpanded !== false;
+        setRows =
+          Array.isArray(draft.sets) && draft.sets.length
+            ? draft.sets.map((r) => ({
+                weight: r.weight != null ? String(r.weight) : "",
+                reps: r.reps != null ? String(r.reps) : "5",
+                rpe: r.rpe != null ? String(r.rpe) : "",
+              }))
+            : [{ weight: "", reps: 5, rpe: "" }];
+        manualWorkingWeight = wwIn.value !== "";
+        syncSetsPanelVisibility();
+        setDraftBannerVisible(true);
+      };
+
+      const resetToCleanForm = () => {
+        dateIn.value = todayIso();
+        wwIn.value = "";
+        oneRmIn.value = "";
+        notesIn.value = "";
+        setsExpanded = true;
+        setRows = [{ weight: "", reps: 5, rpe: "" }];
+        manualWorkingWeight = false;
+        syncSetsPanelVisibility();
+        setDraftBannerVisible(false);
+      };
 
       const refreshPreview = () => {
         const exId = exSel.value;
@@ -221,6 +460,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
               wwIn.value = String(w);
               renderSets();
               refreshPreview();
+              persistDraft();
             });
           }
           const btn1rm = quickBtns.querySelector("[data-preset-1rm]");
@@ -228,6 +468,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
             btn1rm.addEventListener("click", () => {
               oneRmIn.value = btn1rm.getAttribute("data-preset-1rm");
               refreshPreview();
+              persistDraft();
             });
           }
         } else {
@@ -296,6 +537,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
             inp.addEventListener("input", () => {
               setRows[idx][inp.getAttribute("data-field")] = inp.value;
               refreshPreview();
+              persistDraft();
             });
           }
           const rmBtn = rowEl.querySelector("[data-rm-set]");
@@ -304,6 +546,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
               setRows.splice(idx, 1);
               renderSets();
               refreshPreview();
+              persistDraft();
             }
           });
         }
@@ -311,16 +554,13 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
 
       toggleSetsBtn.addEventListener("click", () => {
         setsExpanded = !setsExpanded;
-        setsPanel.hidden = !setsExpanded;
-        setsPanel.style.display = setsExpanded ? "flex" : "none";
-        toggleSetsBtn.textContent = setsExpanded
-          ? "− Hide Sets × Reps × RPE"
-          : "+ Expand Sets × Reps × RPE (auto e1RM)";
+        syncSetsPanelVisibility();
         if (setsExpanded && !setRows[0].weight && wwIn.value) {
           setRows[0].weight = wwIn.value;
         }
         renderSets();
         refreshPreview();
+        persistDraft();
       });
 
       addSetBtn.addEventListener("click", () => {
@@ -328,28 +568,91 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
         setRows.push({ weight: prev.weight, reps: prev.reps, rpe: prev.rpe });
         renderSets();
         refreshPreview();
+        persistDraft();
       });
 
       exSel.addEventListener("change", () => {
+        const nextExId = String(exSel.value);
+        if (!isEditMode) {
+          persistDraft(currentExId);
+          currentExId = nextExId;
+          const nextDraft = getLogDraft(block.id, currentExId);
+          if (nextDraft) {
+            applyDraft(nextDraft);
+          } else {
+            resetToCleanForm();
+          }
+          renderSets();
+        }
         refreshPreview();
       });
-      dateIn.addEventListener("change", refreshPreview);
+      dateIn.addEventListener("change", () => {
+        refreshPreview();
+        persistDraft();
+      });
       wwIn.addEventListener("input", () => {
         manualWorkingWeight = wwIn.value !== "";
         refreshPreview();
+        persistDraft();
       });
-      oneRmIn.addEventListener("input", refreshPreview);
+      oneRmIn.addEventListener("input", () => {
+        refreshPreview();
+        persistDraft();
+      });
+      notesIn.addEventListener("input", () => {
+        persistDraft();
+      });
 
-      if (hasPreset) {
-        wwIn.value = String(preset.weight);
+      discardBtn?.addEventListener("click", () => {
+        clearLogDraft(block.id, currentExId);
+        resetToCleanForm();
+        renderSets();
+        refreshPreview();
+        showToast("Draft discarded");
+      });
+
+      if (isEditMode) {
+        wwIn.value = editLog.working_weight != null ? String(editLog.working_weight) : "";
+        manualWorkingWeight = editSetsRaw.length === 0 && wwIn.value !== "";
       } else {
-        wwIn.value = "";
+        const existingDraft = getLogDraft(block.id, currentExId);
+        if (existingDraft) {
+          applyDraft(existingDraft);
+          draftRestoredOnOpen = true;
+          if (hasPreset) {
+            showToast("Restored your saved draft");
+          }
+        } else if (hasPreset) {
+          wwIn.value = String(preset.weight);
+        } else {
+          wwIn.value = "";
+        }
       }
       renderSets();
       refreshPreview();
 
       root.querySelector("#lw-manage-logs")?.addEventListener("click", () => {
+        persistDraft(currentExId);
         openLogHistoryModal(exSel.value, onSaved);
+      });
+
+      root.querySelector("#lw-delete-entry")?.addEventListener("click", async () => {
+        const logId = editLog?.log_id ?? editLog?.id;
+        if (!logId) return;
+        const ok =
+          typeof window !== "undefined" && typeof window.confirm === "function"
+            ? window.confirm("Permanently delete this workout entry?")
+            : true;
+        if (!ok) return;
+        try {
+          await api.deleteWorkout(logId);
+          suppressDraftClose = true;
+          closeModal({ skipOnClose: true });
+          showToast("Deleted workout entry");
+          if (onSaved) await onSaved();
+        } catch (err) {
+          showToast(err.message || "Could not delete entry", true);
+        }
       });
 
       root.querySelector("#log-workout-form").addEventListener("submit", async (e) => {
@@ -362,7 +665,7 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
                 reps: Number(r.reps),
                 ...(r.rpe !== "" && Number(r.rpe) >= 1 && Number(r.rpe) <= 10 ? { rpe: Number(r.rpe) } : {}),
               }))
-          : null;
+          : [];
 
         const payload = {
           block_exercise_id: String(exSel.value),
@@ -370,45 +673,71 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
           working_weight: wwIn.value !== "" ? Number(wwIn.value) : null,
           one_rm: oneRmIn.value !== "" ? Number(oneRmIn.value) : null,
           sets: setsClean,
-          notes: root.querySelector("#lw-notes").value.trim(),
+          notes: notesIn.value.trim(),
         };
 
         try {
-          const saved = await api.logWorkout(block.id, payload);
-          closeModal();
-          showToast(saved.is_pr ? `🏆 PR! Logged ${saved.exercise_name}` : `Logged ${saved.exercise_name}`);
+          if (isEditMode) {
+            const logId = editLog.log_id ?? editLog.id;
+            const saved = await api.updateWorkout(logId, payload);
+            suppressDraftClose = true;
+            closeModal({ skipOnClose: true });
+            showToast(`Updated ${saved.exercise_name || getCard(exSel.value)?.name || "workout"}`);
+          } else {
+            const saved = await api.logWorkout(block.id, payload);
+            suppressDraftClose = true;
+            clearLogDraft(block.id, currentExId);
+            closeModal({ skipOnClose: true });
+            showToast(saved.is_pr ? `🏆 PR! Logged ${saved.exercise_name}` : `Logged ${saved.exercise_name}`);
+          }
           if (onSaved) await onSaved();
         } catch (err) {
           showToast(err.message, true);
         }
       });
+    },
+    {
+      onClose: () => {
+        if (isEditMode || suppressDraftClose || typeof persistDraftFn !== "function") return;
+        const saved = persistDraftFn(currentExId);
+        if (saved && !draftRestoredOnOpen) {
+          showToast("Saved as draft");
+        } else if (saved) {
+          showToast("Draft updated");
+        }
+      },
     }
   );
 }
 
-export function openBodyweightModal(onSaved = null) {
+export function openBodyweightModal(onSaved = null, editEntry = null) {
   const dash = state.cache.dashboard;
   const block = state.activeBlockDetail?.block || dash?.block;
   if (!block) return;
   const bwCard = dash?.bodyweight_card;
-  const suggested = bwCard?.latest_log?.weight ?? bwCard?.today_target ?? 68.0;
+  const isEdit = Boolean(editEntry);
+  const initDate = isEdit ? String(editEntry.date || editEntry.log_date || todayIso()).slice(0, 10) : todayIso();
+  const suggested = isEdit
+    ? editEntry.weight
+    : bwCard?.latest_log?.weight ?? bwCard?.today_target ?? 68.0;
+  const initNotes = isEdit ? String(editEntry.notes || "") : "";
 
   mountModal(
     `
       <div class="row-between">
-        <h3 style="margin:0;font-size:18px;">Log Bodyweight</h3>
+        <h3 style="margin:0;font-size:18px;">${isEdit ? "Edit Bodyweight" : "Log Bodyweight"}</h3>
         <button class="btn-ghost btn-sm" data-close-modal>✕</button>
       </div>
       <form id="bw-form" style="display:flex;flex-direction:column;gap:12px;">
         ${
-          bwCard?.today_target != null
+          bwCard?.today_target != null && !isEdit
             ? `<div class="card-subtle small">Today's target: <strong style="color:var(--mint)">${fmtKg(bwCard.today_target)}</strong></div>`
             : ""
         }
         <div class="grid-2">
           <div class="form-field">
             <label for="bw-date">Date</label>
-            <input id="bw-date" type="date" value="${escapeHtml(todayIso())}" required />
+            <input id="bw-date" type="date" value="${escapeHtml(initDate)}" required />
           </div>
           <div class="form-field">
             <label for="bw-weight">Bodyweight (kg)</label>
@@ -417,9 +746,9 @@ export function openBodyweightModal(onSaved = null) {
         </div>
         <div class="form-field">
           <label for="bw-notes">Notes (optional)</label>
-          <input id="bw-notes" type="text" placeholder="Morning weigh-in..." />
+          <input id="bw-notes" type="text" placeholder="Morning weigh-in..." value="${escapeHtml(initNotes)}" />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Save Bodyweight</button>
+        <button type="submit" class="btn btn-primary btn-block">${isEdit ? "Save Changes" : "Save Bodyweight"}</button>
       </form>
     `,
     (root) => {

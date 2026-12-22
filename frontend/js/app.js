@@ -543,6 +543,10 @@ async function init() {
 
   if (IS_LOCAL_MODE && typeof document !== "undefined") {
     document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "hidden") {
+        cloud.flushPendingSync();
+        return;
+      }
       if (document.visibilityState !== "visible") return;
       if (!state.cloud.signedIn || !state.partner.linked) return;
       const now = Date.now();
@@ -556,6 +560,15 @@ async function init() {
       } catch {
         // ignore resume refresh failure
       }
+    });
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    if (IS_LOCAL_MODE) {
+      window.addEventListener("pagehide", () => cloud.flushPendingSync());
+    }
+    window.addEventListener("pairlift:draft-changed", () => {
+      if (state.activeTab === "today") renderCurrentTab();
     });
   }
 }

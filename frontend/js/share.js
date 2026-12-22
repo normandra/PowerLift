@@ -226,11 +226,14 @@ function drawPill(ctx, x, y, h, text, color, pal, align = "left", fontPx = 18) {
 
 function currentValueOf(card) {
   const m = card?.latest_metric_log ?? card?.latest_log;
-  if (!m) return null;
-  return card.target_metric === "one_rm" ? m.one_rm ?? m.estimated_1rm ?? null : m.working_weight ?? null;
+  if (card?.target_metric === "one_rm") {
+    return card?.best_value ?? (m ? m.one_rm ?? m.estimated_1rm ?? null : null);
+  }
+  return m ? m.working_weight ?? null : null;
 }
 
 function evBadgeOf(card, pal) {
+  if (card?.goal_reached) return { text: "GOAL DONE", color: pal.green };
   const ev = card?.latest_eval;
   if (!ev) return null;
   const text =
@@ -633,7 +636,7 @@ function panelBase(ctx, x, y, w, h, pal) {
 }
 
 function goalLine(c) {
-  return c.has_target ? `Goal 1RM ${fmtKg(c.goal_weight)}  ·  ${c.pct_to_goal}%` : "Open goal";
+  return c.has_target ? `Goal 1RM ${fmtKg(c.goal_weight)}  ·  ${c.goal_reached ? "✓ " : ""}${c.pct_to_goal}%` : "Open goal";
 }
 
 /** Story: wide lift panel = left info column (~44%) + right mini target-vs-actual chart (~56%). */

@@ -1,9 +1,9 @@
-const CACHE_NAME = "pairlift-shell-v18";
+const CACHE_NAME = "pairlift-shell-v19";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./css/styles.css?v=18",
+  "./css/styles.css?v=19",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/icon.svg",
@@ -25,7 +25,7 @@ const SHELL_ASSETS = [
   "./assets/companions/gorilla-squat.gif",
   "./assets/companions/gorilla-bench.gif",
   "./assets/companions/gorilla-deadlift.gif",
-  "./js/app.js?v=18",
+  "./js/app.js?v=19",
   "./js/api.js",
   "./js/cloud.js",
   "./js/localStore.js",

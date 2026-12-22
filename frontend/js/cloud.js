@@ -22,6 +22,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 let supabaseClientPromise = null;
 let syncInFlight = null;
 let debounceTimer = null;
+let localMutationSeq = 0;
+let pendingResync = false;
 let authUnsub = null;
 let reactionsChannel = null;
 let reactionsChannelUid = null;
@@ -246,7 +248,7 @@ function normalizeSnapshotUuids(snap, uid) {
     id: mapId(b.id),
     user_id: uid,
     created_at: b.created_at || now,
-    updated_at: b.updated_at || b.created_at || now,
+    updated_at: b.updated_at || b.created_at || undefined,
   }));
 
   const blockExercises = (snap.block_exercises || []).map((e) => ({
@@ -486,7 +488,10 @@ export const cloud = {
   },
 
   async syncNow({ silent = false } = {}) {
-    if (syncInFlight) return syncInFlight;
+    if (syncInFlight) {
+      pendingResync = true;
+      return syncInFlight;
+    }
 
     syncInFlight = (async () => {
       const client = await getSupabaseClient();
@@ -506,6 +511,7 @@ export const cloud = {
 
       try {
         const deletedIds = await flushPendingDeletes(client, uid);
+        const startSeq = localMutationSeq;
         const snap = localStore.getRawSnapshot();
 
         const [profRes, blkRes, exRes, planRes, tgtRes, logRes, bwRes] = await Promise.all([
@@ -695,6 +701,10 @@ export const cloud = {
           workout_logs: mergedWorkoutLogs.map((l) => toCloudWorkoutRow(l, uid)),
           bodyweight_logs: mergedBwLogs.map((b) => toCloudBwRow(b, uid)),
         };
+        if (localMutationSeq !== startSeq) {
+          pendingResync = true;
+          return null;
+        }
         localStore.replaceRawSnapshot(nextSnapshot);
         state.user = nextSnapshot.user;
         state.cloud.lastSyncedAt = new Date().toISOString();
@@ -713,6 +723,10 @@ export const cloud = {
       } finally {
         state.cloud.syncing = false;
         syncInFlight = null;
+        if (pendingResync && state.cloud.signedIn) {
+          pendingResync = false;
+          this.syncNow({ silent: true }).catch(() => {});
+        }
       }
     })();
 
@@ -721,13 +735,26 @@ export const cloud = {
 
   handleLocalMutation(evt) {
     if (!state.cloud.signedIn) return;
+    localMutationSeq += 1;
     if (evt?.type === "delete" && evt?.table && evt?.id) {
       addPendingDelete(evt.table, evt.id);
     }
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
+      debounceTimer = null;
       this.syncNow({ silent: true }).catch(() => {});
     }, 300);
+  },
+
+  flushPendingSync() {
+    if (!state.cloud.signedIn) return;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+      this.syncNow({ silent: true }).catch(() => {});
+    } else if (syncInFlight && pendingResync) {
+      // will automatically trigger once current sync completes
+    }
   },
 
   async fetchPartnerStatus() {

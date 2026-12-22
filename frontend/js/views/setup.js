@@ -684,7 +684,7 @@ export function renderSetupView(containerEl, actions) {
         try {
           await api.updateBlock(blkDetail.block.id, { track_bodyweight: next });
           showToast(next ? "Bodyweight tracking on" : "Bodyweight tracking paused — logs kept safe");
-          await actions.refreshActiveBlock();
+          await actions.refreshAllBlocks();
           window.scrollTo(0, keepY);
         } catch (err) {
           bwToggle.checked = !next;

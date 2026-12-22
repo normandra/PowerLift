@@ -4,7 +4,7 @@
 
 import { renderLiftSparklineHtml } from "../charts.js";
 import { countValidSets, pickTopSet, suggestedWorkingWeight } from "../plansEngine.js";
-import { openBodyweightModal, openCreateBlockModal, openLogWorkoutModal } from "../modals.js";
+import { getLogDraft, openBodyweightModal, openCreateBlockModal, openLogWorkoutModal } from "../modals.js";
 import { openShareModal } from "../share.js";
 import {
   REACTION_EMOJIS,
@@ -130,6 +130,12 @@ export function renderTodayView(containerEl, actions) {
   const todayCardsHtml = today_cards
     .map((c, idx) => {
       const exChart = chartsByExId.get(String(c.block_exercise_id)) || chartsBySlug.get(String(c.slug)) || null;
+      const hasDraft = Boolean(getLogDraft(block.id, c.block_exercise_id));
+      const pctLabel = c.goal_reached
+        ? `✓ Done · ${c.pct_to_goal}%`
+        : c.best_value != null
+        ? `PR ${fmtKg(c.best_value)} · ${c.pct_to_goal}%`
+        : `${c.pct_to_goal}%`;
       return `
       <div class="lift-card">
         <div class="row-between">
@@ -143,7 +149,9 @@ export function renderTodayView(containerEl, actions) {
             </div>
           </div>
           ${
-            c.today_eval && c.today_eval.hit !== null && c.today_eval.hit !== undefined
+            c.goal_reached
+              ? `<span class="badge badge-hit">🏆 Goal Done</span>`
+              : c.today_eval && c.today_eval.hit !== null && c.today_eval.hit !== undefined
               ? statusBadge(c.today_eval.status, c.today_eval.delta)
               : c.latest_eval
               ? statusBadge(c.latest_eval.status, c.latest_eval.delta)
@@ -168,7 +176,7 @@ export function renderTodayView(containerEl, actions) {
                 : ""
             }
           </div>
-          <button class="btn btn-primary btn-sm" data-log-ex="${c.block_exercise_id}">Log</button>
+          <button class="btn ${hasDraft ? "btn-mint btn-has-draft" : "btn-primary"} btn-sm" data-log-ex="${c.block_exercise_id}">${hasDraft ? "Resume Draft" : "Log"}</button>
         </div>
 
         ${(() => {
@@ -207,7 +215,7 @@ export function renderTodayView(containerEl, actions) {
               <div>
                 <div class="row-between small muted" style="margin-bottom:4px;">
                   <span>1RM ${escapeHtml(fmtKg(c.start_weight))} → ${escapeHtml(fmtKg(c.goal_weight))}</span>
-                  <span class="num">${c.pct_to_goal}%</span>
+                  <span class="num">${escapeHtml(pctLabel)}</span>
                 </div>
                 <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, c.pct_to_goal))}%"></div></div>
               </div>

@@ -492,3 +492,91 @@ def test_multiset_rpe_log_dashboard_e1rm(tmp_path, monkeypatch):
     assert dl_chart["actual_points"][0]["working_weight"] == 90.0
     assert dl_chart["actual_points"][0]["top_set"] == {"weight": 90.0, "reps": 2, "rpe": 9.0}
     assert dl_chart["actual_points"][0]["set_count"] == 4
+
+
+def test_peak_pr_progress_and_log_edit_recomputes_prs(tmp_path, monkeypatch):
+    client = _make_client(tmp_path, monkeypatch, "test_peak_and_edit.db")
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={"username": "peaker", "display_name": "Peaker", "password": "secret"},
+        ).status_code
+        == 201
+    )
+    blk = client.post(
+        "/api/blocks",
+        json={"name": "Peak Block", "start_date": "2026-11-01", "duration_weeks": 14},
+    ).json()
+    block_id = blk["block"]["id"]
+    sq = next(e["id"] for e in blk["exercises"] if e["name"] == "Squat")
+
+    client.put(
+        f"/api/blocks/{block_id}/my-plan",
+        json={
+            "plan_type": "linear",
+            "targets": [
+                {
+                    "block_exercise_id": sq,
+                    "target_metric": "one_rm",
+                    "start_weight": 100,
+                    "goal_weight": 120,
+                    "increment": 2.5,
+                }
+            ],
+        },
+    )
+
+    l1 = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={"block_exercise_id": sq, "log_date": "2026-11-01", "one_rm": 100.0, "notes": "Opener"},
+    ).json()
+    assert l1["is_pr"] == 0
+
+    l2 = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={"block_exercise_id": sq, "log_date": "2026-11-10", "one_rm": 120.0, "notes": "Hit goal!"},
+    ).json()
+    assert l2["is_pr"] == 1
+
+    # Lighter session after hitting 100% of goal — lift must remain marked done!
+    l3 = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={"block_exercise_id": sq, "log_date": "2026-11-17", "one_rm": 105.0, "notes": "Deload"},
+    ).json()
+    assert l3["is_pr"] == 0
+
+    dash = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-17").json()
+    sq_card = next(c for c in dash["today_cards"] if c["name"] == "Squat")
+    assert sq_card["best_value"] == 120.0
+    assert sq_card["pct_to_goal"] == 100.0
+    assert sq_card["goal_reached"] is True
+
+    # Charts expose sets & notes for Table View editing
+    charts = client.get(f"/api/blocks/{block_id}/charts?ref_date=2026-11-17").json()
+    sq_chart = next(e for e in charts["exercises"] if e["name"] == "Squat")
+    assert sq_chart["actual_points"][1]["notes"] == "Hit goal!"
+    assert sq_chart["actual_points"][1]["sets"] == []
+
+    # PATCH clearing explicit one_rm and providing sets recomputes e1RM & chronological PR flags
+    upd = client.patch(
+        f"/api/logs/{l2['id']}",
+        json={
+            "one_rm": None,
+            "working_weight": None,
+            "sets": [{"weight": 90.0, "reps": 1, "rpe": 10}],
+            "notes": "Edited down",
+        },
+    ).json()
+    assert upd["one_rm"] is None
+    assert upd["estimated_1rm"] == 90.0
+    assert upd["working_weight"] == 90.0
+    assert upd["is_pr"] == 0
+
+    # l3 (105 kg) is now the PR over l1 (100 kg) and l2 (90 kg), and goal_reached is now False
+    charts_after = client.get(f"/api/blocks/{block_id}/charts?ref_date=2026-11-17").json()
+    sq_pts = next(e for e in charts_after["exercises"] if e["name"] == "Squat")["actual_points"]
+    assert [p["is_pr"] for p in sq_pts] == [False, False, True]
+    dash_after = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-17").json()
+    sq_card_after = next(c for c in dash_after["today_cards"] if c["name"] == "Squat")
+    assert sq_card_after["best_value"] == 105.0
+    assert sq_card_after["goal_reached"] is False
