@@ -1,6 +1,7 @@
 """Unit tests for PairLift progression math and target evaluation."""
 
 from backend.plans import (
+    actual_tested_one_rm,
     clamped_day_index,
     compute_bodyweight_day_target,
     compute_exercise_day_target,
@@ -258,3 +259,31 @@ def test_pick_top_set_and_count_valid_sets():
     }
     assert count_valid_sets([]) == 0
     assert pick_top_set([]) is None
+
+
+def test_actual_tested_one_rm():
+    # Multi-rep sets alone do not count as a tested 1RM
+    assert actual_tested_one_rm({"one_rm": None, "sets": [{"weight": 90, "reps": 3, "rpe": 9}]}) is None
+    # Single-rep set counts as exact lifted weight with NO RPE boost (140x1 beats 130x1@RPE8)
+    assert (
+        actual_tested_one_rm(
+            {
+                "one_rm": None,
+                "estimated_1rm": 143.0,
+                "sets": [
+                    {"weight": 120, "reps": 3, "rpe": 8},
+                    {"weight": 130, "reps": 1, "rpe": 8},
+                    {"weight": 140, "reps": 1},
+                ],
+            }
+        )
+        == 140.0
+    )
+    # Explicit one_rm works when no single is in sets
+    assert actual_tested_one_rm({"one_rm": 110.0, "sets": [{"weight": 102.5, "reps": 3, "rpe": 8}]}) == 110.0
+    # Takes max when both explicit one_rm and a 1-rep set exist
+    assert actual_tested_one_rm({"one_rm": 105.0, "sets": [{"weight": 112.5, "reps": 1}]}) == 112.5
+    assert actual_tested_one_rm({"one_rm": 115.0, "sets": [{"weight": 112.5, "reps": 1}]}) == 115.0
+    # Blank/empty
+    assert actual_tested_one_rm({"one_rm": None, "sets": []}) is None
+    assert actual_tested_one_rm(None) is None

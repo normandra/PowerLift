@@ -6,6 +6,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from backend.plans import (
+    actual_tested_one_rm,
     clamped_day_index,
     compute_sets_summary,
     compute_bodyweight_day_target,
@@ -265,7 +266,14 @@ def get_block_dashboard(
                 increment=float(t_cfg["increment"]),
                 config=t_cfg.get("config"),
             )
-            vals = [v for v in (_metric_value_for_log(l, target_metric) for l in ex_logs) if v is not None]
+            vals = [
+                v
+                for v in (
+                    actual_tested_one_rm(l) if target_metric == "one_rm" else _metric_value_for_log(l, target_metric)
+                    for l in ex_logs
+                )
+                if v is not None
+            ]
             if vals:
                 best_val = max(vals)
                 pct_to_goal = compute_normalized_progress(best_val, start_w, goal_w)
@@ -276,7 +284,7 @@ def get_block_dashboard(
             if today_log:
                 today_eval = _evaluate_log(block, today_log, t_cfg)
         elif ex_logs:
-            vals = [v for v in (_metric_value_for_log(l, "one_rm") for l in ex_logs) if v is not None]
+            vals = [v for v in (actual_tested_one_rm(l) for l in ex_logs) if v is not None]
             if vals:
                 best_val = max(vals)
 

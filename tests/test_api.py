@@ -580,3 +580,40 @@ def test_peak_pr_progress_and_log_edit_recomputes_prs(tmp_path, monkeypatch):
     sq_card_after = next(c for c in dash_after["today_cards"] if c["name"] == "Squat")
     assert sq_card_after["best_value"] == 105.0
     assert sq_card_after["goal_reached"] is False
+
+    # A multi-rep set with high e1RM (>= 120 kg) must NOT move the tested-1RM progress bar or mark Goal Done,
+    # while latest_1rm and chart points still keep e1RM intact.
+    client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={
+            "block_exercise_id": sq,
+            "log_date": "2026-11-18",
+            "sets": [{"weight": 105.0, "reps": 5, "rpe": 10}],  # e1RM = 122.5, no single
+        },
+    )
+    dash_est = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-18").json()
+    sq_card_est = next(c for c in dash_est["today_cards"] if c["name"] == "Squat")
+    assert sq_card_est["best_value"] == 105.0
+    assert sq_card_est["pct_to_goal"] == 25.0
+    assert sq_card_est["goal_reached"] is False
+    assert sq_card_est["latest_1rm"] == 122.5
+    assert sq_card_est["latest_1rm_is_estimated"] is True
+    charts_est = client.get(f"/api/blocks/{block_id}/charts?ref_date=2026-11-18").json()
+    sq_pts_est = next(e for e in charts_est["exercises"] if e["name"] == "Squat")["actual_points"]
+    assert sq_pts_est[-1]["metric_value"] == 122.5
+
+    # Logging an actual 1-rep set at 120 kg DOES mark the progress bar done (100% / Goal Done)
+    # and ignores RPE-boosted singles (e.g. 115x1 @ RPE 8 -> e1RM 126.5, tested 1RM 120.0).
+    client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={
+            "block_exercise_id": sq,
+            "log_date": "2026-11-19",
+            "sets": [{"weight": 115.0, "reps": 1, "rpe": 8}, {"weight": 120.0, "reps": 1}],
+        },
+    )
+    dash_tested = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-11-19").json()
+    sq_card_tested = next(c for c in dash_tested["today_cards"] if c["name"] == "Squat")
+    assert sq_card_tested["best_value"] == 120.0
+    assert sq_card_tested["pct_to_goal"] == 100.0
+    assert sq_card_tested["goal_reached"] is True

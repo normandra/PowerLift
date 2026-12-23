@@ -6,6 +6,7 @@
 import {
   PLAN_PRESETS,
   PLAN_PRESET_MAP,
+  actualTestedOneRm,
   clampedDayIndex,
   computeBodyweightDayTarget,
   computeExerciseDayTarget,
@@ -1190,7 +1191,9 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
         Number(tCfg.increment),
         tCfg.config
       );
-      const vals = exLogs.map((l) => metricValueForLog(l, targetMetric)).filter((v) => v !== null);
+      const vals = exLogs
+        .map((l) => (targetMetric === "one_rm" ? actualTestedOneRm(l) : metricValueForLog(l, targetMetric)))
+        .filter((v) => v !== null);
       if (vals.length) {
         bestVal = Math.max(...vals);
         pctToGoal = computeNormalizedProgress(bestVal, startW, goalW);
@@ -1202,7 +1205,7 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
       }
       if (todayLog) todayEval = evaluateLog(block, todayLog, tCfg);
     } else if (exLogs.length) {
-      const vals = exLogs.map((l) => metricValueForLog(l, "one_rm")).filter((v) => v !== null);
+      const vals = exLogs.map((l) => actualTestedOneRm(l)).filter((v) => v !== null);
       if (vals.length) bestVal = Math.max(...vals);
     }
 

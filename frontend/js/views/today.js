@@ -134,8 +134,8 @@ export function renderTodayView(containerEl, actions) {
       const pctLabel = c.goal_reached
         ? `✓ Done · ${c.pct_to_goal}%`
         : c.best_value != null
-        ? `PR ${fmtKg(c.best_value)} · ${c.pct_to_goal}%`
-        : `${c.pct_to_goal}%`;
+        ? `Tested PR ${fmtKg(c.best_value)} · ${c.pct_to_goal}%`
+        : `No tested 1RM · ${c.pct_to_goal}%`;
       return `
       <div class="lift-card">
         <div class="row-between">

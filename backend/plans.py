@@ -136,6 +136,36 @@ def count_valid_sets(sets: Optional[List[Dict[str, Any]]]) -> int:
     return len(_valid_sets(sets))
 
 
+def heaviest_single_from_sets(sets: Optional[List[Dict[str, Any]]]) -> Optional[float]:
+    """Heaviest valid 1-rep set (no RPE boost), or None if no single was logged."""
+    best: Optional[float] = None
+    for w, reps, _ in _valid_sets(sets):
+        if reps != 1:
+            continue
+        if best is None or w > best:
+            best = w
+    return best
+
+
+def actual_tested_one_rm(log: Optional[Dict[str, Any]]) -> Optional[float]:
+    """Actual tested 1RM for a workout log: explicit one_rm and/or heaviest 1-rep set."""
+    if not log:
+        return None
+    raw_explicit = log.get("one_rm")
+    explicit: Optional[float] = None
+    if raw_explicit is not None and raw_explicit != "":
+        try:
+            val = float(raw_explicit)
+            if math.isfinite(val) and val > 0:
+                explicit = val
+        except (TypeError, ValueError):
+            explicit = None
+    single = heaviest_single_from_sets(log.get("sets"))
+    if explicit is not None and single is not None:
+        return max(explicit, single)
+    return explicit if explicit is not None else single
+
+
 def pick_top_set(sets: Optional[List[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
     """Heaviest valid set; ties -> more reps -> higher RPE. Returns dict or None."""
     best: Optional[Tuple[float, int, float]] = None

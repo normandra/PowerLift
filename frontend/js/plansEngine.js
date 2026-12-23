@@ -103,6 +103,32 @@ export function countValidSets(sets) {
   return validSets(sets).length;
 }
 
+/** Heaviest valid 1-rep set (no RPE boost), or null if no single was logged. */
+export function heaviestSingleFromSets(sets) {
+  let best = null;
+  for (const s of validSets(sets)) {
+    const r = Number(s.reps);
+    if (r !== 1) continue;
+    const w = Number(s.weight);
+    if (best === null || w > best) best = w;
+  }
+  return best;
+}
+
+/**
+ * Actual tested 1RM for a workout log: explicit `one_rm` field and/or heaviest
+ * 1-rep set in `sets` (no RPE-based estimation). Returns number or null.
+ */
+export function actualTestedOneRm(log) {
+  if (!log) return null;
+  const rawExplicit = log.one_rm;
+  const explicitNum = rawExplicit !== null && rawExplicit !== undefined && rawExplicit !== "" ? Number(rawExplicit) : NaN;
+  const explicit = Number.isFinite(explicitNum) && explicitNum > 0 ? explicitNum : null;
+  const single = heaviestSingleFromSets(log.sets);
+  if (explicit !== null && single !== null) return Math.max(explicit, single);
+  return explicit ?? single ?? null;
+}
+
 /** Heaviest valid set; ties -> more reps -> higher RPE. Returns {weight, reps, rpe|null} or null. */
 export function pickTopSet(sets) {
   let best = null;

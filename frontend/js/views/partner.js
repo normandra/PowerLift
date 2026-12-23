@@ -111,14 +111,18 @@ export function renderPartnerView(containerEl, actions) {
           ? pc.latest_metric_log.one_rm ?? pc.latest_metric_log.estimated_1rm
           : pc.latest_metric_log.working_weight
         : null;
-      const pShown = pc.best_value ?? pLatest;
+      const pShown = pc.target_metric === "one_rm" ? pc.best_value ?? null : pc.best_value ?? pLatest;
       const myPct = mine ? Math.max(0, Math.min(100, Number(mine.pct_to_goal || 0))) : null;
       const myLatest = mine?.latest_metric_log
         ? mine.target_metric === "one_rm"
           ? mine.latest_metric_log.one_rm ?? mine.latest_metric_log.estimated_1rm
           : mine.latest_metric_log.working_weight
         : null;
-      const myShown = mine ? mine.best_value ?? myLatest : null;
+      const myShown = mine
+        ? mine.target_metric === "one_rm"
+          ? mine.best_value ?? null
+          : mine.best_value ?? myLatest
+        : null;
 
       return `
         <div class="card-subtle partner-compare-card">
