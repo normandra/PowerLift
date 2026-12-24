@@ -255,6 +255,85 @@ function checkIsPr(store, blockId, exId, logDate, workingWeight, oneRm, est1rm, 
   return 0;
 }
 
+function mergeTwoWorkoutLogs(base, inc, now = nowIso()) {
+  const baseSets = Array.isArray(base?.sets) ? base.sets : [];
+  const incSets = Array.isArray(inc?.sets) ? inc.sets : [];
+  const mergedSets = [...baseSets, ...incSets];
+  const summary = computeSetsSummary(mergedSets);
+
+  const wwCandidates = [base?.working_weight, inc?.working_weight, summary.topWeight]
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)))
+    .map(Number);
+  const workingWeight = wwCandidates.length ? Math.max(...wwCandidates) : null;
+
+  const ormCandidates = [base?.one_rm, inc?.one_rm]
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)))
+    .map(Number);
+  const oneRm = ormCandidates.length ? Math.max(...ormCandidates) : null;
+
+  const estimated1rm = mergedSets.length
+    ? summary.best1rm
+    : base?.estimated_1rm ?? inc?.estimated_1rm ?? null;
+  const totalVolume = mergedSets.length ? summary.totalVolume : 0;
+
+  const noteParts = [];
+  for (const raw of [base?.notes, inc?.notes]) {
+    const clean = String(raw || "").trim();
+    if (clean && !noteParts.includes(clean)) noteParts.push(clean);
+  }
+
+  const ca = String(base?.created_at || "");
+  const cb = String(inc?.created_at || "");
+  const createdAt = ca && cb ? (ca <= cb ? ca : cb) : ca || cb || now;
+
+  return {
+    ...base,
+    working_weight: workingWeight,
+    one_rm: oneRm,
+    estimated_1rm: estimated1rm,
+    sets: mergedSets,
+    total_volume: totalVolume,
+    notes: noteParts.join(" · "),
+    created_at: createdAt,
+    updated_at: now,
+  };
+}
+
+function mergeWorkoutLogsByDay(rawLogs, now = nowIso()) {
+  const groups = new Map();
+  for (const l of rawLogs || []) {
+    const key = `${String(l.block_id)}::${String(l.block_exercise_id)}::${String(l.log_date)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(l);
+  }
+
+  const out = [];
+  const removedIds = [];
+  const touchedIds = [];
+
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      out.push(group[0]);
+      continue;
+    }
+    const sorted = [...group].sort((a, b) => {
+      const ca = String(a.created_at || "");
+      const cb = String(b.created_at || "");
+      if (ca !== cb) return ca.localeCompare(cb);
+      return String(a.id || "").localeCompare(String(b.id || ""));
+    });
+    let keeper = sorted[0];
+    for (let i = 1; i < sorted.length; i += 1) {
+      keeper = mergeTwoWorkoutLogs(keeper, sorted[i], now);
+      removedIds.push(String(sorted[i].id));
+    }
+    touchedIds.push(String(keeper.id));
+    out.push(keeper);
+  }
+
+  return { logs: out, removedIds, touchedIds };
+}
+
 function recomputeExercisePrFlags(store, blockId, exId) {
   const exLogs = store.workout_logs
     .filter((l) => String(l.block_id) === String(blockId) && String(l.block_exercise_id) === String(exId))
@@ -817,17 +896,8 @@ export const localStore = {
     }
 
     const logDate = payload.log_date || todayIso();
-    const isPr = checkIsPr(
-      store,
-      block.id,
-      ex.id,
-      logDate,
-      workingWeight,
-      oneRm,
-      summary.best1rm
-    );
     const now = nowIso();
-    const log = {
+    const incoming = {
       id: newId(),
       block_id: block.id,
       user_id: store.user?.id || "local",
@@ -838,16 +908,56 @@ export const localStore = {
       estimated_1rm: summary.best1rm,
       sets,
       total_volume: summary.totalVolume,
-      is_pr: isPr,
+      is_pr: 0,
       notes: String(payload.notes || "").trim(),
       created_at: now,
       updated_at: now,
     };
-    store.workout_logs.push(log);
+
+    const sameDayExisting = store.workout_logs
+      .filter(
+        (l) =>
+          String(l.block_id) === String(block.id) &&
+          String(l.block_exercise_id) === String(ex.id) &&
+          String(l.log_date) === String(logDate)
+      )
+      .sort((a, b) => {
+        const ca = String(a.created_at || "");
+        const cb = String(b.created_at || "");
+        if (ca !== cb) return ca.localeCompare(cb);
+        return String(a.id || "").localeCompare(String(b.id || ""));
+      });
+
+    let savedLog;
+    let merged = false;
+    const removedIds = [];
+
+    if (sameDayExisting.length > 0) {
+      merged = true;
+      let keeper = sameDayExisting[0];
+      for (let i = 1; i < sameDayExisting.length; i += 1) {
+        keeper = mergeTwoWorkoutLogs(keeper, sameDayExisting[i], now);
+        removedIds.push(String(sameDayExisting[i].id));
+      }
+      keeper = mergeTwoWorkoutLogs(keeper, incoming, now);
+      const removedSet = new Set(removedIds);
+      store.workout_logs = store.workout_logs
+        .filter((l) => !removedSet.has(String(l.id)))
+        .map((l) => (String(l.id) === String(keeper.id) ? keeper : l));
+      savedLog = keeper;
+    } else {
+      store.workout_logs.push(incoming);
+      savedLog = incoming;
+    }
+
     recomputeExercisePrFlags(store, block.id, ex.id);
+    const finalLog = store.workout_logs.find((l) => String(l.id) === String(savedLog.id)) || savedLog;
     saveStore(store);
-    notifyMutation({ type: "upsert", table: "workout_logs", id: log.id });
-    return { ...log, exercise_name: ex.name };
+    for (const rid of removedIds) {
+      notifyMutation({ type: "delete", table: "workout_logs", id: rid });
+    }
+    notifyMutation({ type: "upsert", table: "workout_logs", id: finalLog.id });
+    return { ...finalLog, exercise_name: ex.name, merged };
   },
 
   async updateWorkout(logId, payload) {
@@ -874,6 +984,7 @@ export const localStore = {
       throw new Error("Provide working weight, 1RM, or at least one set");
     }
 
+    const now = nowIso();
     if (payload.log_date) log.log_date = payload.log_date;
     log.working_weight = workingWeight;
     log.one_rm = oneRm;
@@ -881,13 +992,52 @@ export const localStore = {
     log.estimated_1rm = summary.best1rm;
     log.total_volume = summary.totalVolume;
     if (payload.notes !== undefined) log.notes = String(payload.notes || "").trim();
-    log.updated_at = nowIso();
+    log.updated_at = now;
 
-    recomputeExercisePrFlags(store, log.block_id, log.block_exercise_id);
+    // If the edited date now collides with another session for the same lift, merge them.
+    const collisions = store.workout_logs
+      .filter(
+        (l) =>
+          String(l.id) !== String(log.id) &&
+          String(l.block_id) === String(log.block_id) &&
+          String(l.block_exercise_id) === String(log.block_exercise_id) &&
+          String(l.log_date) === String(log.log_date)
+      )
+      .sort((a, b) => {
+        const ca = String(a.created_at || "");
+        const cb = String(b.created_at || "");
+        if (ca !== cb) return ca.localeCompare(cb);
+        return String(a.id || "").localeCompare(String(b.id || ""));
+      });
+
+    let finalLog = log;
+    let merged = false;
+    const removedIds = [];
+    if (collisions.length > 0) {
+      merged = true;
+      let keeper = collisions[0];
+      for (let i = 1; i < collisions.length; i += 1) {
+        keeper = mergeTwoWorkoutLogs(keeper, collisions[i], now);
+        removedIds.push(String(collisions[i].id));
+      }
+      keeper = mergeTwoWorkoutLogs(keeper, log, now);
+      removedIds.push(String(log.id));
+      const removedSet = new Set(removedIds);
+      store.workout_logs = store.workout_logs
+        .filter((l) => !removedSet.has(String(l.id)))
+        .map((l) => (String(l.id) === String(keeper.id) ? keeper : l));
+      finalLog = keeper;
+    }
+
+    recomputeExercisePrFlags(store, finalLog.block_id, finalLog.block_exercise_id);
+    const syncedLog = store.workout_logs.find((l) => String(l.id) === String(finalLog.id)) || finalLog;
     saveStore(store);
-    notifyMutation({ type: "upsert", table: "workout_logs", id: log.id });
-    const ex = store.block_exercises.find((e) => String(e.id) === String(log.block_exercise_id));
-    return { ...log, exercise_name: ex ? ex.name : "Lift" };
+    for (const rid of removedIds) {
+      notifyMutation({ type: "delete", table: "workout_logs", id: rid });
+    }
+    notifyMutation({ type: "upsert", table: "workout_logs", id: syncedLog.id });
+    const ex = store.block_exercises.find((e) => String(e.id) === String(syncedLog.block_exercise_id));
+    return { ...syncedLog, exercise_name: ex ? ex.name : "Lift", merged };
   },
 
   async deleteWorkout(logId) {
@@ -961,9 +1111,11 @@ export const localStore = {
       }
     }
 
-    const logs = store.workout_logs
-      .filter((l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id))
-      .map(withEffectiveE1rm);
+    const logs = mergeWorkoutLogsByDay(
+      store.workout_logs
+        .filter((l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id))
+        .map(withEffectiveE1rm)
+    ).logs;
     const logsWeek = logs.filter((l) => l.log_date >= weekStart && l.log_date <= weekEnd);
     const bwLogsWeek = store.bodyweight_logs.filter(
       (b) => b.block_id === block.id && b.log_date >= weekStart && b.log_date <= weekEnd
@@ -1110,6 +1262,8 @@ export const localStore = {
     saveStore({ ...emptyStore(), ...nextStore, schema_version: 1 });
   },
 
+  mergeWorkoutLogsByDay,
+
   computeAnalyticsForSnapshot(snapshot, blockId, todayStr = todayIso()) {
     const clean = { ...emptyStore(), ...snapshot };
     return {
@@ -1139,10 +1293,11 @@ function computeDashboardFromStore(store, blockId, todayStr = todayIso()) {
     }
   }
 
-  const logs = store.workout_logs
-    .filter((l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id))
-    .map(withEffectiveE1rm)
-    .sort((a, b) => (a.log_date !== b.log_date ? a.log_date.localeCompare(b.log_date) : String(a.created_at).localeCompare(String(b.created_at))));
+  const logs = mergeWorkoutLogsByDay(
+    store.workout_logs
+      .filter((l) => l.block_id === block.id && !pausedIds.has(l.block_exercise_id))
+      .map(withEffectiveE1rm)
+  ).logs.sort((a, b) => (a.log_date !== b.log_date ? a.log_date.localeCompare(b.log_date) : String(a.created_at).localeCompare(String(b.created_at))));
   const bwLogs = store.bodyweight_logs
     .filter((b) => b.block_id === block.id)
     .sort((a, b) => a.log_date.localeCompare(b.log_date));
@@ -1327,10 +1482,11 @@ function computeChartsFromStore(store, blockId, todayStr = todayIso()) {
       if (t.member_plan_id === plan.id) targetsByEx.set(t.block_exercise_id, t);
     }
   }
-  const logs = store.workout_logs
-    .filter((l) => l.block_id === block.id)
-    .map(withEffectiveE1rm)
-    .sort((a, b) => a.log_date.localeCompare(b.log_date));
+  const logs = mergeWorkoutLogsByDay(
+    store.workout_logs
+      .filter((l) => l.block_id === block.id)
+      .map(withEffectiveE1rm)
+  ).logs.sort((a, b) => a.log_date.localeCompare(b.log_date));
   const bwLogs = store.bodyweight_logs
     .filter((b) => b.block_id === block.id)
     .sort((a, b) => a.log_date.localeCompare(b.log_date));

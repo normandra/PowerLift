@@ -640,13 +640,15 @@ export const cloud = {
             block_exercise_id: exIdRemap.get(String(l.block_exercise_id)) || l.block_exercise_id,
           }))
           .filter((l) => validBlockIds.has(String(l.block_id)) && validExIds.has(String(l.block_exercise_id)));
-        const mergedWorkoutLogs = mergeByUpdatedAt(
+        const mergedWorkoutLogsRaw = mergeByUpdatedAt(
           localLogsFixed,
           (logRes.data || []).filter(
             (l) => validBlockIds.has(String(l.block_id)) && validExIds.has(String(l.block_exercise_id))
           ),
           deletedIds
         );
+        const { logs: mergedWorkoutLogs, removedIds: mergedLogRemovedIds } =
+          localStore.mergeWorkoutLogsByDay(mergedWorkoutLogsRaw);
 
         const mergedBwLogs = mergeByUpdatedAt(
           normLocal.bodyweight_logs.filter((b) => validBlockIds.has(String(b.block_id))),
@@ -683,6 +685,16 @@ export const cloud = {
             .from("workout_logs")
             .upsert(mergedWorkoutLogs.map((l) => toCloudWorkoutRow(l, uid)), { onConflict: "id" });
           if (uErr) throw new Error(uErr.message);
+        }
+        if (mergedLogRemovedIds.length) {
+          const { error: dErr } = await client
+            .from("workout_logs")
+            .delete()
+            .eq("user_id", uid)
+            .in("id", mergedLogRemovedIds);
+          if (dErr) {
+            for (const rid of mergedLogRemovedIds) addPendingDelete("workout_logs", rid);
+          }
         }
         if (mergedBwLogs.length) {
           const { error: uErr } = await client

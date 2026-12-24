@@ -617,3 +617,91 @@ def test_peak_pr_progress_and_log_edit_recomputes_prs(tmp_path, monkeypatch):
     assert sq_card_tested["best_value"] == 120.0
     assert sq_card_tested["pct_to_goal"] == 100.0
     assert sq_card_tested["goal_reached"] is True
+
+
+def test_same_day_logs_merge_into_single_session(tmp_path, monkeypatch):
+    client = _make_client(tmp_path, monkeypatch, "test_same_day_merge.db")
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={"username": "merger", "display_name": "Merger", "password": "secret"},
+        ).status_code
+        == 201
+    )
+    blk = client.post(
+        "/api/blocks",
+        json={"name": "Merge Block", "start_date": "2026-12-01", "duration_weeks": 14},
+    ).json()
+    block_id = blk["block"]["id"]
+    sq = next(e["id"] for e in blk["exercises"] if e["name"] == "Squat")
+
+    client.put(
+        f"/api/blocks/{block_id}/my-plan",
+        json={
+            "plan_type": "linear",
+            "targets": [
+                {"block_exercise_id": sq, "target_metric": "one_rm", "start_weight": 90, "goal_weight": 110, "increment": 2.5}
+            ],
+        },
+    )
+
+    first = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={
+            "block_exercise_id": sq,
+            "log_date": "2026-12-24",
+            "working_weight": 80.0,
+            "one_rm": 90.0,
+            "sets": [{"weight": 80.0, "reps": 5, "rpe": 7}],
+            "notes": "Working set",
+        },
+    ).json()
+    assert first["merged"] is False
+
+    second = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={
+            "block_exercise_id": sq,
+            "log_date": "2026-12-24",
+            "working_weight": 100.0,
+            "sets": [{"weight": 100.0, "reps": 1, "rpe": 9}],
+            "notes": "Heavy single",
+        },
+    ).json()
+    assert second["merged"] is True
+    assert second["id"] == first["id"]
+    assert second["working_weight"] == 100.0
+    assert second["one_rm"] == 90.0
+    assert second["estimated_1rm"] == 106.5
+    assert second["total_volume"] == 500.0
+    assert len(second["sets"]) == 2
+    assert second["notes"] == "Working set · Heavy single"
+
+    # Dashboard sees 1 session with tested 1RM 100 kg (50% of 90 -> 110)
+    dash = client.get(f"/api/blocks/{block_id}/dashboard?ref_date=2026-12-24").json()
+    assert len(dash["recent_logs"]) == 1
+    sq_card = next(c for c in dash["today_cards"] if c["name"] == "Squat")
+    assert sq_card["best_value"] == 100.0
+    assert sq_card["pct_to_goal"] == 50.0
+
+    # Moving a different day's log onto 2026-12-24 via PATCH merges it too
+    other = client.post(
+        f"/api/blocks/{block_id}/logs",
+        json={
+            "block_exercise_id": sq,
+            "log_date": "2026-12-25",
+            "sets": [{"weight": 60.0, "reps": 5, "rpe": 6}],
+            "notes": "Backoff",
+        },
+    ).json()
+    moved = client.patch(f"/api/logs/{other['id']}", json={"log_date": "2026-12-24"}).json()
+    assert moved["merged"] is True
+    assert moved["id"] == first["id"]
+    assert len(moved["sets"]) == 3
+    assert moved["total_volume"] == 800.0
+    assert moved["notes"] == "Working set · Heavy single · Backoff"
+
+    charts = client.get(f"/api/blocks/{block_id}/charts?ref_date=2026-12-24").json()
+    sq_pts = next(e for e in charts["exercises"] if e["name"] == "Squat")["actual_points"]
+    assert len(sq_pts) == 1
+    assert sq_pts[0]["set_count"] == 3

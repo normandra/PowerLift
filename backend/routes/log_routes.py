@@ -124,6 +124,60 @@ def _recompute_exercise_pr_flags(
             conn.execute("UPDATE workout_logs SET is_pr = ? WHERE id = ?", (is_pr, r["id"]))
 
 
+def _merge_two_log_payloads(base: Dict[str, Any], inc: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge an incoming workout log into a same-day base log (parity with localStore.js)."""
+    base_sets = base.get("sets") if isinstance(base.get("sets"), list) else []
+    inc_sets = inc.get("sets") if isinstance(inc.get("sets"), list) else []
+    merged_sets = list(base_sets) + list(inc_sets)
+    top_from_sets, best_1rm, vol = compute_sets_summary(merged_sets)
+
+    ww_candidates = [
+        float(v)
+        for v in (base.get("working_weight"), inc.get("working_weight"), top_from_sets)
+        if v is not None
+    ]
+    working_weight = max(ww_candidates) if ww_candidates else None
+
+    orm_candidates = [
+        float(v)
+        for v in (base.get("one_rm"), inc.get("one_rm"))
+        if v is not None
+    ]
+    one_rm = max(orm_candidates) if orm_candidates else None
+
+    est_1rm = (
+        best_1rm
+        if merged_sets
+        else (base.get("estimated_1rm") if base.get("estimated_1rm") is not None else inc.get("estimated_1rm"))
+    )
+    total_volume = vol if merged_sets else 0.0
+
+    note_parts: List[str] = []
+    for raw in (base.get("notes"), inc.get("notes")):
+        clean = str(raw or "").strip()
+        if clean and clean not in note_parts:
+            note_parts.append(clean)
+
+    return {
+        "working_weight": working_weight,
+        "one_rm": one_rm,
+        "estimated_1rm": est_1rm,
+        "sets": merged_sets,
+        "sets_json": json.dumps(merged_sets),
+        "total_volume": total_volume,
+        "notes": " · ".join(note_parts),
+    }
+
+
+def _row_to_log_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    try:
+        d["sets"] = json.loads(d.get("sets_json") or "[]")
+    except json.JSONDecodeError:
+        d["sets"] = []
+    return d
+
+
 @router.post("/blocks/{block_id}/logs", status_code=201)
 def create_workout_log(
     block_id: int,
@@ -143,45 +197,83 @@ def create_workout_log(
         if ex is None:
             raise HTTPException(status_code=404, detail="Exercise not found in this block")
 
-        is_pr = _check_is_pr(
-            conn,
-            block_id,
-            current_user["id"],
-            payload.block_exercise_id,
-            payload.log_date,
-            metrics["working_weight"],
-            metrics["one_rm"],
-            metrics["estimated_1rm"],
-        )
-
-        cur = conn.execute(
+        existing_rows = conn.execute(
             """
-            INSERT INTO workout_logs(
-                block_id, user_id, block_exercise_id, log_date,
-                working_weight, one_rm, estimated_1rm, sets_json,
-                total_volume, is_pr, notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            SELECT * FROM workout_logs
+            WHERE block_id = ? AND user_id = ? AND block_exercise_id = ? AND log_date = ?
+            ORDER BY created_at ASC, id ASC
             """,
-            (
-                block_id,
-                current_user["id"],
-                payload.block_exercise_id,
-                payload.log_date,
-                metrics["working_weight"],
-                metrics["one_rm"],
-                metrics["estimated_1rm"],
-                metrics["sets_json"],
-                metrics["total_volume"],
-                is_pr,
-                payload.notes.strip(),
-                now,
-            ),
+            (block_id, current_user["id"], payload.block_exercise_id, payload.log_date),
+        ).fetchall()
+
+        incoming_dict = {
+            "working_weight": metrics["working_weight"],
+            "one_rm": metrics["one_rm"],
+            "estimated_1rm": metrics["estimated_1rm"],
+            "sets": sets_dicts,
+            "notes": payload.notes.strip(),
+        }
+
+        if existing_rows:
+            merged_flag = True
+            keeper = _row_to_log_dict(existing_rows[0])
+            keeper_id = keeper["id"]
+            for dup in existing_rows[1:]:
+                keeper.update(_merge_two_log_payloads(keeper, _row_to_log_dict(dup)))
+                conn.execute("DELETE FROM workout_logs WHERE id = ?", (dup["id"],))
+            merged = _merge_two_log_payloads(keeper, incoming_dict)
+            conn.execute(
+                """
+                UPDATE workout_logs
+                SET working_weight = ?, one_rm = ?, estimated_1rm = ?,
+                    sets_json = ?, total_volume = ?, notes = ?
+                WHERE id = ?
+                """,
+                (
+                    merged["working_weight"],
+                    merged["one_rm"],
+                    merged["estimated_1rm"],
+                    merged["sets_json"],
+                    merged["total_volume"],
+                    merged["notes"],
+                    keeper_id,
+                ),
+            )
+            log_id = keeper_id
+        else:
+            merged_flag = False
+            cur = conn.execute(
+                """
+                INSERT INTO workout_logs(
+                    block_id, user_id, block_exercise_id, log_date,
+                    working_weight, one_rm, estimated_1rm, sets_json,
+                    total_volume, is_pr, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    block_id,
+                    current_user["id"],
+                    payload.block_exercise_id,
+                    payload.log_date,
+                    metrics["working_weight"],
+                    metrics["one_rm"],
+                    metrics["estimated_1rm"],
+                    metrics["sets_json"],
+                    metrics["total_volume"],
+                    payload.notes.strip(),
+                    now,
+                ),
+            )
+            log_id = cur.lastrowid
+
+        _recompute_exercise_pr_flags(
+            conn, block_id, current_user["id"], payload.block_exercise_id
         )
-        log_id = cur.lastrowid
         row = conn.execute("SELECT * FROM workout_logs WHERE id = ?", (log_id,)).fetchone()
         out = dict(row)
         out["sets"] = json.loads(out.get("sets_json") or "[]")
         out["exercise_name"] = ex["name"]
+        out["merged"] = merged_flag
         return out
 
 
@@ -215,30 +307,86 @@ def update_workout_log(
         one_rm = payload.one_rm if "one_rm" in fields_set else existing["one_rm"]
         metrics = _resolve_log_metrics(ww, one_rm, sets_dicts)
 
-        conn.execute(
+        collisions = conn.execute(
             """
-            UPDATE workout_logs
-            SET log_date = ?, working_weight = ?, one_rm = ?, estimated_1rm = ?,
-                sets_json = ?, total_volume = ?, notes = ?
-            WHERE id = ?
+            SELECT * FROM workout_logs
+            WHERE block_id = ? AND user_id = ? AND block_exercise_id = ?
+              AND log_date = ? AND id != ?
+            ORDER BY created_at ASC, id ASC
             """,
             (
+                existing["block_id"],
+                current_user["id"],
+                existing["block_exercise_id"],
                 log_date,
-                metrics["working_weight"],
-                metrics["one_rm"],
-                metrics["estimated_1rm"],
-                metrics["sets_json"],
-                metrics["total_volume"],
-                notes,
                 log_id,
             ),
-        )
+        ).fetchall()
+
+        if collisions:
+            merged_flag = True
+            keeper_id = existing["id"]
+            edited_dict = {
+                "working_weight": metrics["working_weight"],
+                "one_rm": metrics["one_rm"],
+                "estimated_1rm": metrics["estimated_1rm"],
+                "sets": sets_dicts,
+                "notes": notes,
+            }
+            target_keeper = _row_to_log_dict(collisions[0])
+            target_id = target_keeper["id"]
+            for extra in collisions[1:]:
+                target_keeper.update(_merge_two_log_payloads(target_keeper, _row_to_log_dict(extra)))
+                conn.execute("DELETE FROM workout_logs WHERE id = ?", (extra["id"],))
+            merged = _merge_two_log_payloads(target_keeper, edited_dict)
+            conn.execute(
+                """
+                UPDATE workout_logs
+                SET working_weight = ?, one_rm = ?, estimated_1rm = ?,
+                    sets_json = ?, total_volume = ?, notes = ?
+                WHERE id = ?
+                """,
+                (
+                    merged["working_weight"],
+                    merged["one_rm"],
+                    merged["estimated_1rm"],
+                    merged["sets_json"],
+                    merged["total_volume"],
+                    merged["notes"],
+                    target_id,
+                ),
+            )
+            conn.execute("DELETE FROM workout_logs WHERE id = ?", (keeper_id,))
+            final_id = target_id
+        else:
+            merged_flag = False
+            conn.execute(
+                """
+                UPDATE workout_logs
+                SET log_date = ?, working_weight = ?, one_rm = ?, estimated_1rm = ?,
+                    sets_json = ?, total_volume = ?, notes = ?
+                WHERE id = ?
+                """,
+                (
+                    log_date,
+                    metrics["working_weight"],
+                    metrics["one_rm"],
+                    metrics["estimated_1rm"],
+                    metrics["sets_json"],
+                    metrics["total_volume"],
+                    notes,
+                    log_id,
+                ),
+            )
+            final_id = log_id
+
         _recompute_exercise_pr_flags(
             conn, existing["block_id"], current_user["id"], existing["block_exercise_id"]
         )
-        row = conn.execute("SELECT * FROM workout_logs WHERE id = ?", (log_id,)).fetchone()
+        row = conn.execute("SELECT * FROM workout_logs WHERE id = ?", (final_id,)).fetchone()
         out = dict(row)
         out["sets"] = json.loads(out.get("sets_json") or "[]")
+        out["merged"] = merged_flag
         return out
 
 

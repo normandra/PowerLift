@@ -682,13 +682,22 @@ export function openLogWorkoutModal(preselectedExerciseId = null, onSaved = null
             const saved = await api.updateWorkout(logId, payload);
             suppressDraftClose = true;
             closeModal({ skipOnClose: true });
-            showToast(`Updated ${saved.exercise_name || getCard(exSel.value)?.name || "workout"}`);
+            const exName = saved.exercise_name || getCard(exSel.value)?.name || "workout";
+            showToast(saved.merged ? `Merged into ${exName} session` : `Updated ${exName}`);
           } else {
             const saved = await api.logWorkout(block.id, payload);
             suppressDraftClose = true;
             clearLogDraft(block.id, currentExId);
             closeModal({ skipOnClose: true });
-            showToast(saved.is_pr ? `🏆 PR! Logged ${saved.exercise_name}` : `Logged ${saved.exercise_name}`);
+            showToast(
+              saved.merged
+                ? saved.is_pr
+                  ? `🏆 PR! Merged into ${saved.exercise_name} session`
+                  : `Merged into ${saved.exercise_name} session`
+                : saved.is_pr
+                ? `🏆 PR! Logged ${saved.exercise_name}`
+                : `Logged ${saved.exercise_name}`
+            );
           }
           if (onSaved) await onSaved();
         } catch (err) {
